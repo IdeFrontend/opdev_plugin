@@ -11,6 +11,7 @@ docs
 │   └── README.md              # 设计文档索引
 ├── user_guide.md              # 插件使用操作文档
 ├── matmul_tensor_api_pipeline_opt.md  # 最佳实践：Matmul算子流水优化
+├── add_performance_tuning.md   # 最佳实践：Add算子性能调优
 └── README.md
 ```
 
@@ -23,6 +24,7 @@ docs
 | [使用操作文档](./user_guide.md) | 使用本插件进行Ascend C算子开发的开发者。 | 介绍插件的环境准备，以及算子工程创建、代码开发、编译部署与运行、算子调试、异常检测、性能分析的完整使用流程。 |
 | [设计文档索引](./design-docs/README.md) | 插件维护者与代码贡献者。 | 插件设计与实现规范索引，覆盖环境规格、编译运行调试集成、异常检测、性能分析、算子工程生成等模块。 |
 | [Matmul算子流水优化最佳实践](./matmul_tensor_api_pipeline_opt.md) | 使用本插件进行Ascend C算子开发并进行性能调优的开发者。 | 以Matmul算子为例，介绍基于npu-compute性能数据（PipeUtilization、PipeTrace、Memory）定位流水瓶颈的方法，以及通过多基本块搬运与Double Buffer完成算子流水优化的完整过程。 |
+| [Add算子性能调优最佳实践](./add_performance_tuning.md) | 使用本插件进行Ascend C算子开发并进行性能调优的开发者。 | 以Add算子为例，结合插件性能报告，介绍向量化、多核切分、大块搬运、双缓冲及L2 Cache bypass的核心逻辑与优化效果。 |
 
 ## 附录
 
