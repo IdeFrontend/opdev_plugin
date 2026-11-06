@@ -13,8 +13,9 @@ import { t } from 'i18next';
 import * as vscode from 'vscode';
 
 import { HtmlTransformer } from '@plugin/class/html-transformer';
+import { CANNWORK_EXTENSION_ID } from '@plugin/helpers/cannwork-extension-support';
 import {
-  CANN_ASSIST_SET_INPUT_TEXT,
+  CANN_ASSIST_INVOKE_AGENT,
   COMMAND_SHOW_PERFORMANCE_HINTS,
   PROFILING_REPORT_PANEL_TYPE,
   VIEW_PROFILING_REPORT,
@@ -23,6 +24,7 @@ import {
   handleThemeRequest,
   registerWebviewThemeBridge,
 } from '@plugin/core/view/webview-theme';
+import { resolveProfilingSourceFile } from '@plugin/helpers/resolve-profiling-source-file';
 import { SettingsLoader } from '@plugin/service/settings-loader';
 
 function normalizeContentLanguage(language: string): 'en' | 'zh-cn' {
@@ -169,6 +171,14 @@ export class ProfilingReportPanel {
         if (this.filePath) {
           void vscode.commands.executeCommand(COMMAND_SHOW_PERFORMANCE_HINTS, this.filePath);
         }
+      }
+
+      if (command === 'resolveSourceFile') {
+        void this.handleResolveSourceFile(message as {
+          requestId?: unknown;
+          fileName?: unknown;
+          basename?: unknown;
+        });
       }
     });
     this.viewStateDisposable = this.panel.onDidChangeViewState(() => {
@@ -372,6 +382,12 @@ export class ProfilingReportPanel {
   private async initializeHtml(): Promise<void> {
     const distPath = path.join(this.context.extensionPath, 'out', 'web');
     const cspSource = this.panel.webview.cspSource;
+    const devServerUrl = process.env.MSTT_DEV_SERVER_URL?.replace(/\/$/, '');
+    // Hot Mode loads scripts/workers from the Vite origin; packaged builds use cspSource only.
+    // `blob:` is required because the webview wraps the Sudu worker in a Blob URL —
+    // `new Worker(vscode-webview://…)` is unreliable across VS Code webview hosts.
+    const scriptSource = devServerUrl ? `${cspSource} ${devServerUrl}` : cspSource;
+    const workerSource = `${scriptSource} blob:`;
 
     this.panel.webview.html = await HtmlTransformer.transformDistHtml(
       distPath,
@@ -379,14 +395,38 @@ export class ProfilingReportPanel {
       `panels/${VIEW_PROFILING_REPORT}`,
       {
         lang: normalizeContentLanguage(vscode.env.language),
-        scriptSource: cspSource,
+        scriptSource,
         styleSource: cspSource,
         fontSource: cspSource,
         imageSource: cspSource,
-        connectSource: cspSource,
+        connectSource: scriptSource,
+        workerSource,
       },
     );
     this.themeDisposable = registerWebviewThemeBridge(this.panel.webview);
+  }
+
+  /**
+   * Same-origin Sudu worker URL for Source-tab Ascend C highlighting.
+   * Packaged: `out/web/sudu/worker.js` via asWebviewUri. Hot Mode: Vite `/sudu/worker.js`.
+   */
+  private resolveSuduWorkerUrl(): string {
+    const devServerUrl = process.env.MSTT_DEV_SERVER_URL?.replace(/\/$/, '');
+
+    if (devServerUrl) {
+      return `${devServerUrl}/sudu/worker.js`;
+    }
+
+    const workerUri = vscode.Uri.joinPath(
+      this.context.extensionUri,
+      'out',
+      'web',
+      'sudu',
+      'worker.js',
+    );
+
+    return this.panel.webview.asWebviewUri(workerUri)
+      .toString();
   }
 
   private async loadFile(filePath: string): Promise<void> {
@@ -418,6 +458,7 @@ export class ProfilingReportPanel {
         fileName: path.basename(filePath),
         filePath,
         collectedAt,
+        suduWorkerUrl: this.resolveSuduWorkerUrl(),
       });
     }
     catch (error) {
@@ -430,8 +471,8 @@ export class ProfilingReportPanel {
   }
 
   /**
-   * Forward the cannbot request payload to the cannbot plugin by filling its chat
-   * input box: payload 字段填入多行模板，首行为内置提示词（buildInPrompt）。
+   * Forward the cannbot request payload to the cannbot plugin by invoking its
+   * agent (resolves to a session id): payload 字段填入多行模板，首行为内置提示词（buildInPrompt）。
    * 调测专用隐藏配置 `op-devtools.profilingReport.cannbotPromptOverride` 有值时，
    * 内置提示词会被替换后再转发。
    */
@@ -450,21 +491,34 @@ export class ProfilingReportPanel {
         // 配置读取失败不影响正常转发（视为未配置）
       }
 
+      // Simulation run dirs are named npusim_<ts> (new npusim flow) or
+      // npu-emulate_<ts> (older reports) under opprof.
+      const isSim = !!this.filePath && /npusim|npu-emulate/.test(this.filePath);
+
       const inputText = `${buildInPrompt}
 报告路径：${toText(effective.report_path)}
 报告名称：${toText(effective.report_name)}
 报告章节：${toText(effective.scope)}
 算子名称：${toText(effective.op_name)}
 采集时间：${formatCollectedAt(effective.collected_at)}
+isSim：${isSim}
 `;
 
-      await vscode.commands.executeCommand(CANN_ASSIST_SET_INPUT_TEXT, inputText, { autoSend: true });
+      // A freshly installed / lazy CANNWork may not be activated yet; without
+      // this its commands would not be registered.
+      const cannwork = vscode.extensions.getExtension(CANNWORK_EXTENSION_ID);
+
+      if (cannwork && !cannwork.isActive) {
+        await cannwork.activate();
+      }
+
+      await vscode.commands.executeCommand<{ sessionId: string }>(CANN_ASSIST_INVOKE_AGENT, inputText);
       await vscode.window.showInformationMessage(t('profilingReport.cannbotSent'));
     }
     catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
 
-      if (detail.includes(CANN_ASSIST_SET_INPUT_TEXT) && detail.includes('not found')) {
+      if (detail.includes(CANN_ASSIST_INVOKE_AGENT) && detail.includes('not found')) {
         await vscode.window.showErrorMessage(t('profilingReport.cannbotNotInstalled'));
       }
       else {
@@ -481,6 +535,55 @@ export class ProfilingReportPanel {
     await this.panel.webview.postMessage({
       command: 'loadProfilingReportFailed',
       error,
+    });
+  }
+
+  /**
+   * Host side of profiling-report `resolveSourceFile` ([issue #175](https://github.com/IdeFrontend/profiling-report/issues/175)):
+   * fill missing Ascend C embeds via `workspace.fs` under workspace folders + the report directory.
+   * Misses stay silent (placeholder only); tried paths are logged for support.
+   */
+  private async handleResolveSourceFile(message: {
+    requestId?: unknown;
+    fileName?: unknown;
+    basename?: unknown;
+  }): Promise<void> {
+    const requestId = typeof message.requestId === 'string' ? message.requestId : '';
+    // Snapshot before await — a concurrent open must not widen/narrow the allowlist mid-resolve.
+    const reportPath = this.filePath;
+
+    if (!requestId || this.disposed) {
+      return;
+    }
+
+    let text: string | null = null;
+
+    try {
+      if (!reportPath) {
+        text = null;
+      }
+      else {
+        text = await resolveProfilingSourceFile(
+          {
+            fileName: typeof message.fileName === 'string' ? message.fileName : '',
+            basename: typeof message.basename === 'string' ? message.basename : '',
+          },
+          { reportPath },
+        );
+      }
+    }
+    catch {
+      text = null;
+    }
+
+    if (this.disposed) {
+      return;
+    }
+
+    await this.panel.webview.postMessage({
+      command: 'resolveSourceFileResult',
+      requestId,
+      text,
     });
   }
 }

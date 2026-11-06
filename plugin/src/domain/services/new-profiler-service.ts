@@ -10,8 +10,8 @@
 /**
  * Command generation for the A5 replacement prototype profiler tools driven by
  * the "数据采集配置" dialog:
- *   - on-board  → `npu-compute`  (see npu-compute使用文档.md)
- *   - simulation → `npu-emulate`
+ *   - on-board  → `npu-compute` (see npu-compute使用文档.md)
+ *   - simulation → `npusim`     (see NPUSim_使用文档.md)
  *
  * The builders only *augment* the tool invocation with the pieces the report
  * link relies on — a stable output file location under the per-run opprof
@@ -25,6 +25,9 @@ import {
 } from '@shared/data-collection-config';
 import type { DataCollectionConfig } from '@shared/data-collection-config';
 
+/** SoC `-s` value NPUSim accepts for the A5 class (see NPUSim doc §5). */
+export const NPUSIM_SOC_VERSION = 'Ascend950' as const;
+
 /** Inputs shared by both new-tool command builders. */
 export interface NewProfilerCommandParams {
   /** Parsed dialog config. */
@@ -34,7 +37,7 @@ export interface NewProfilerCommandParams {
   /** Absolute per-run opprof directory (`<root>/<ideDir>/opprof/<runId>`) reports land in. */
   opprofRunDir: string;
   /**
-   * On-board only: the resolved npu-compute section names (the 8 per-section
+   * On-board only: the resolved npu-compute section names (the 9 per-section
    * booleans are the single source of truth). npu-compute's `--section` flags
    * are built from these; ignored by the simulation builder.
    */
@@ -53,7 +56,7 @@ function commandLineHasOption(commandLine: string, ...options: string[]): boolea
  * Build the `npu-compute` collection command.
  *
  * Shape (npu-compute doc §4/§5): `npu-compute [options] <target> [target args]`.
- * The `--section <id>` flags are derived from the 8 per-section booleans (the
+ * The `--section <id>` flags are derived from the 9 per-section booleans (the
  * single source of truth, passed as `params.sections`); the user no longer
  * hand-edits them via `commandLine`. We append `--export
  * <opprofRunDir>/result.npu-rep` (always — the section flags carry no output)
@@ -87,28 +90,44 @@ export function buildNpuComputeCommand(params: NewProfilerCommandParams): string
 }
 
 /**
- * Build the `npu-emulate collect` command.
+ * Build the `npusim record` command (auto-generates the report with `-g`).
  *
- * Shape: `npu-emulate collect --output <report> <target>`. `collect` runs the
- * compiled target on the SoC simulator and emits the report in one step; it
- * currently takes no metric/section options, so the deterministic report path
- * `<opprofRunDir>/result.npu-rep` is always passed via `--output` (the report
- * link scans that exact file).
+ * Shape (NPUSim doc §5): `npusim record <user_app> -s Ascend950 -o <output> -g`.
+ * The user's `commandLine` text is passed through as extra record options; we
+ * append `-s`, `-o <opprofRunDir>` and `-g` only when not already present so the
+ * report link finds the artifacts under the shared opprof run directory.
  */
-export function buildNpuEmulateCommand(params: NewProfilerCommandParams): string {
+export function buildNpusimCommand(params: NewProfilerCommandParams): string {
   const {
-    targetFile, opprofRunDir,
+    config, targetFile, opprofRunDir,
   } = params;
+  const userArgs = (config.common.commandLine || '').trim();
 
   const parts = [
-    'npu-emulate',
-    'collect',
-    `--output ${opprofRunDir}/${NEW_TOOL_REPORT_FILENAME}`,
+    'npusim',
+    'record',
   ];
 
-  // The compiled target is the final positional (the app to simulate).
+  // user_app is the first positional after `record` (doc §5).
   if (targetFile) {
     parts.push(targetFile);
+  }
+
+  if (userArgs) {
+    parts.push(userArgs);
+  }
+
+  if (!commandLineHasOption(userArgs, '-s', '--soc-version')) {
+    parts.push(`-s ${NPUSIM_SOC_VERSION}`);
+  }
+
+  if (!commandLineHasOption(userArgs, '-o', '--output')) {
+    parts.push(`-o ${opprofRunDir}`);
+  }
+
+  // Auto-generate the report right after the simulation (doc §5 `-g`).
+  if (!commandLineHasOption(userArgs, '-g', '--gen-report')) {
+    parts.push('-g');
   }
 
   return parts.join(' ');

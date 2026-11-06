@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.6 — Unreleased
+
+Release: the Ascend950PR&950DT series simulation collector switches to npusim; npu-compute/npusim are limited to kernel-direct-call (<<<>>>) and standard-custom operator projects on ascend950; npu-check gains initcheck/racecheck options and standard-custom support; adds silent auto-installation of the CANNWork companion extension, compute Summary.jsonl performance hints, and multiple fixes.
+
+- **The simulation collector switches to npusim** — Ascend950PR&950DT series (`ascend950`) environments now use `npusim` by default for simulation collection: `npusim` is the Ascend950PR&950DT series default, and users can switch back to `msprof`; the data-collection dialog, report location, and report-opening flow adapt accordingly.
+- **Scope of the new Ascend950PR&950DT series profiling tools broadened** — Standard-custom operator projects are now within the Ascend950PR&950DT series new profiling tools (`npu-compute` / `npusim`) support scope.
+- **PmSampling detection item for npu-compute on-board analysis** — The data-collection dialog and the corresponding workspace settings gain PmSampling.
+- **npu-check gains initcheck / racecheck options** — Sanitizer runs with the npu-check tool support initialization and race detection.
+- **Open sanitizer log files directly from results ([#93](https://gitcode.com/opdevtools/plugin_release/issues/93))** — After a run, the matching log file can be opened directly from the results.
+- **Silent auto-install of the CANNWork companion extension** — On activation the extension checks for the CANNWork companion (`cann-pub.cannbot-toolkit`): when it is missing or older than 2.0.0, the latest stable release is installed silently from the configured marketplace. Versions already at or above the threshold are left to VS Code's native auto-update. Before invoking `cannwork.invokeAgent`, CANNWork is explicitly activated, closing the window where an installed-but-inactive extension left the command unregistered.
+- **Other fixes and improvements** — New mssanitizer versions no longer append `-gline-tables-only`; profiling reports resolve missing Ascend C sources via the host file system and the Source tab highlighting is fixed (Sudu worker); the legacy `hicann.ascend-c-toolkit` extension is uninstalled automatically on install; fixes [#89-#92], and remote script probing gains retries ([#96](https://gitcode.com/opdevtools/plugin_release/issues/96)).
+
 ## 1.5.5 — 2026-10-22
 
 Release: introduces the next-generation npu-check sanitizer and npu-emulate simulation collector for the Ascend950PR&950DT series; restructures performance-tuning settings and the data-collection dialog by analysis type and tool; moves DumpTensor results and performance hints to native views; adds CANNWork smart-analysis integration plus numerous UX improvements and fixes.

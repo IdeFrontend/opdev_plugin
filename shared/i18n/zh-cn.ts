@@ -70,7 +70,9 @@ export default {
   'debug.autoAdaptNoBinary':
     '无法自动适配 msdebug target：在算子 build/ 目录下未找到可调试的二进制文件。请先执行 NPU/CPU 调试编译后再试。',
   'debug.targetBinaryMissing':
-    '无法启动调试：调试目标可执行文件不存在。调试编译可能失败或已被中断，请先成功执行 NPU/CPU 调试编译后再重试。',
+    '无法启动调试：调试目标可执行文件不存在（检查路径：{{target}}）。调试编译可能失败或已被中断，请先成功执行 NPU/CPU 调试编译后再重试；若路径与实际编译产物不一致，请检查 .vscode/launch.json 中的 target 配置。',
+  'debug.remoteTargetConfigMissing':
+    '无法启动调试：remote-debug 配置缺少 remoteConfig.remoteWorkspaceFolder，请先在 .vscode/launch.json 中补全该字段后重试。',
 
   // extension
   'extension.openWorkspaceFirst': '请先打开一个工作区',
@@ -166,7 +168,7 @@ export default {
   'build.workspacePathNotFound': '未找到工作区路径',
   'build.runFailed': '运行失败 {{output}}',
   'build.runFailedQemuSegfault': '运行失败（可能是架构不匹配：可执行文件为其他 CPU 架构如 aarch64 编译，却在 x86_64 下通过 QEMU 运行）。请在匹配的主机上运行或在本环境中重新编译。 {{output}}',
-  'build.runFailedPyascRuntime': 'PyAsc 运行失败：未找到 Ascend 运行时库（如 runtime_camodel）。请将项目的「Ascend 环境脚本」设置为 CANN 环境脚本（如 source /usr/local/Ascend/ascend-toolkit/set_env.sh），并确保当前环境已安装 CANN 运行时。详见 design-docs/run-integration.md。 {{output}}',
+  'build.runFailedPyascRuntime': 'PyAsc 运行失败：未找到 Ascend 运行时库（如 runtime_camodel）。请将项目的「Ascend 环境脚本」设置为 CANN 环境脚本（如 source /usr/local/Ascend/ascend-toolkit/set_env.sh），并确保当前环境已安装 CANN 运行时。详见 docs/run-integration.md。 {{output}}',
   'build.runSuccess': '运行成功',
   'build.getRunCommandFailed': '获取运行命令失败 {{error}}',
   'build.executeFailed': '执行失败 {{output}}',
@@ -271,6 +273,9 @@ export default {
   'build.compileFailedThrow': '编译算子失败: {{output}}',
   'build.executeFailedThrow': '执行失败: {{output}}',
   'build.simulationFailedThrow': '执行仿真分析失败: {{output}}',
+  'build.newProfilerToolUnsupported': 'npu-compute / npusim 仅支持 ascend950 环境的 <<<>>>（内核调用符直调）算子工程，当前工程请使用 msprof 上板/仿真流程。',
+  'performanceTuning.simulation.tool.notA5ResetToMsprof': '当前环境不支持 npusim 仿真工具，已自动切换为 msprof。npusim 仅在 A5（ascend950）环境下可用。',
+  'performanceTuning.onBoard.tool.notA5ResetToMsprof': '当前环境不支持 npu-compute 上板工具，已自动切换为 msprof。npu-compute 仅在 A5（ascend950）环境下可用。',
 
   // project (additional)
   'project.invalidProjectId': '无效的工程路径',
@@ -481,6 +486,7 @@ export default {
   'web.sanitizerPanel.other': '其他',
   'web.sanitizerPanel.problem': '问题',
   'web.sanitizerPanel.selectReportHint': '请选择左侧报告查看检测结果',
+  'web.sanitizerPanel.openFileFailed': '打开文件失败：{{path}}',
   'web.sanitizerPanel.handler.illegalRead': '非法读写异常信息的产生是由于算子程序中，通过读或写的方式访问了一块未分配的内存。此错误一般发生在GM或片上内存上，GM异常是由于GM分配的大小与实际算子程序中访问的范围不一致导致，而片上内存的异常是由于算子程序的访问范围超过硬件容量上限导致。',
   'web.sanitizerPanel.handler.illegalWrite': '非法读写异常信息的产生是由于算子程序中，通过读或写的方式访问了一块未分配的内存。此错误一般发生在GM或片上内存上，GM异常是由于GM分配的大小与实际算子程序中访问的范围不一致导致，而片上内存的异常是由于算子程序的访问范围超过硬件容量上限导致。',
   'web.sanitizerPanel.handler.outOfBounds': 'AI Core是昇腾AI处理器中的计算核心，AI处理器内部有多个AI Core，算子运行就在这些AI Core上。这些AI Core会在计算过程中从GM上搬入或搬出数据。当没有显式地进行核间同步时，如果各个核之间访问的GM内存存在重叠并且至少有一个核对重叠地址进行写入时，则会发生多核踩踏问题。这里我们通过所有者的概念来保证多核之间不会发生踩踏问题，当一块内存被某一个核写入后，这块内存就由该核所有。当其他核对这块内存进行访问时就会产生out of bounds异常。',
@@ -639,7 +645,7 @@ export default {
   'web.options.onboard.resourceConflict': '资源冲突占比',
   'web.options.onboard.startNow': '立即开始',
 
-  // web data-collection-config (A5 新工具 npu-compute / npu-emulate 弹窗)
+  // web data-collection-config (A5 新工具 npu-compute / npusim 弹窗)
   'web.dataCollection.title': '数据采集配置',
   'web.dataCollection.collectionType': 'Collection type',
   'web.dataCollection.simulate': '仿真',
@@ -720,8 +726,8 @@ export default {
   'profilingReport.loading': '正在加载性能分析报告...',
   'profilingReport.noData': '未加载性能分析数据。',
   'profilingReport.fetchFailed': '获取性能分析数据失败',
-  'profilingReport.cannbotSent': '已将报告数据发送至 CANNBot',
-  'profilingReport.cannbotFailed': '调用 CANNBot 失败：{{error}}',
+  'profilingReport.cannbotSent': '已将报告数据发送至 CANNWork',
+  'profilingReport.cannbotFailed': '调用 CANNWork 失败：{{error}}',
   'profilingReport.cannbotNotInstalled': '调用"CANNWork 分析"功能失败，请确认 CANNWork 插件是否安装以及 CANNWork 版本是否正确：\n1、如 CANNWork 扩展插件未安装，请先在"扩展"中搜索并安装 "CANNWork"\n2、如 CANNWork 版本小于 2.0.0，请升级插件到最新版本',
   'profilingReport.hintsPublishedInProblems': '性能提示已发布到 Problems',
   'profilingReport.openHintsInProblems': '在 Problems 中打开性能提示',

@@ -28,10 +28,13 @@ import type {
   OnBoardTool, SimulationTool,
 } from '@shared/data-collection-config';
 import {
+  isNewProfilerToolSupportedForProject,
   resolveSanitizerToolType,
   SanitizerToolType,
 } from '@shared/cann-env-constants';
-import { resolveEffectiveCannSoc } from '@plugin/domain/utils/ascend-util';
+import {
+  resolveEffectiveCannSoc, stripSimulatorFlag,
+} from '@plugin/domain/utils/ascend-util';
 import {
   ON_BOARD_METRIC_LEGACY_TO_DOTTED,
   SIMULATE_METRIC_LEGACY_TO_DOTTED,
@@ -74,6 +77,8 @@ export const DEFAULT_SANITIZER_DETECTION_OPTIONS = {
   tool: {
     memcheck: true,
     npumemcheck: true,
+    npuracecheck: true,
+    npuinitcheck: true,
     racecheck: true,
     initcheck: true,
     synccheck: false,
@@ -159,16 +164,19 @@ export interface OnBoardConfig {
 
 export interface SanitizerConfig {
   script: string;
-  // Sanitizer command selection: A2/A3 SOC or a non-<<<>>> operator project
-  // forces mssanitizer; every other case honors the persisted
+  // Sanitizer command selection: A2/A3 SOC or an unsupported operator project
+  // (pyasc / triton) forces mssanitizer; every other case honors the persisted
   // sanitizer.toolType setting and otherwise defaults to npu-check
-  // (getDefaultSanitizerToolType — npu-check is <<<>>>-project-only).
+  // (getDefaultSanitizerToolType — npu-check supports <<<>>> and standard-custom
+  // operator projects only).
   toolType: 'mssanitizer' | 'npu-check';
   // Partial sanitizer settings leave unset fields ABSENT (no defaults merged).
   // Only the fully-unset case falls back to the full defaults
   // (getSanitizerConfig fresh branch).
   tool?: { memcheck?: boolean;
     npumemcheck?: boolean;
+    npuracecheck?: boolean;
+    npuinitcheck?: boolean;
     synccheck?: boolean;
     racecheck?: boolean;
     initcheck?: boolean };
@@ -330,6 +338,8 @@ function sanitizerUserOptionsToDottedWrites(opts: Record<string, unknown>): OpDe
   assignIfDefined(updates, 'sanitizer.memory', tool.memcheck);
   assignIfDefined(updates, 'sanitizer.memCheck', tool.npumemcheck);
   assignIfDefined(updates, 'sanitizer.sync', tool.synccheck);
+  assignIfDefined(updates, 'sanitizer.raceCheck', tool.npuracecheck);
+  assignIfDefined(updates, 'sanitizer.initCheck', tool.npuinitcheck);
   assignIfDefined(updates, 'sanitizer.race', tool.racecheck);
   assignIfDefined(updates, 'sanitizer.uninitialized', tool.initcheck);
   assignIfDefined(updates, 'sanitizer.memoryLeak', mem['leak-check']);
@@ -625,6 +635,13 @@ export class ConfigService {
       const paths = plugin.getDefaultPaths(op);
       const isA5Profiler = isAscendA5ProfilerCannSoc(resolveEffectiveCannSoc());
 
+      // A5 environments default to the npusim simulation tool, which does
+      // not use the CANN `--simulator` build path. Strip the flag from the
+      // seeded simulation compile command for A5; non-A5 keeps it (msprof flow).
+      if (isA5Profiler) {
+        scripts.simulateScript = stripSimulatorFlag(scripts.simulateScript);
+      }
+
       // Targets are ROOT-level for every project shape: a standard-custom
       // collection builds through ONE root operator, so the workspace-level
       // target keys are seeded from the root record's default paths.
@@ -861,7 +878,7 @@ export class ConfigService {
 
   /**
    * Default sanitizer command for the detected CANN SOC and the given project
-   * type: A2/A3 or a non-<<<>>> operator project → mssanitizer, others → npu-check.
+   * type: A2/A3 or an unsupported operator project → mssanitizer, others → npu-check.
    */
   static getDefaultSanitizerToolType(projectType?: string | null): SanitizerToolType {
     return resolveSanitizerToolType(resolveEffectiveCannSoc(), projectType);
@@ -871,7 +888,13 @@ export class ConfigService {
    * On-board profiling tool selector. On A5 (ascend950) the new `npu-compute`
    * prototype tool is the default; the workspace setting
    * `performanceTuning.onBoard.tool` may pin `npu-compute` or the legacy
-   * `msprof`. Non-A5 SOCs always resolve to `msprof` (the new tool is A5-only).
+   * `msprof`. Non-A5 SOCs always resolve to `msprof`.
+   *
+   * Note: this reflects the SOC + setting selection only. `npu-compute`
+   * additionally requires a <<<>>> (kernel direct-call) operator project —
+   * use {@link ConfigService.shouldUseNewOnBoardTool} (which takes the project
+   * type) for the effective routing decision; other project types fall back to
+   * the msprof flow.
    */
   static getOnBoardTool(): OnBoardTool {
     const configured = ConfigService.readOpDevtoolsSetting<string>('performanceTuning.onBoard.tool');
@@ -884,34 +907,50 @@ export class ConfigService {
   }
 
   /**
-   * Simulation tool selector. On A5 (ascend950) `npu-emulate` is the
-   * default. The workspace setting `performanceTuning.simulation.tool` may
-   * pin `npu-emulate` or the legacy `msprof`. Non-A5 SOCs always resolve to
-   * `msprof` (the new tool is A5-only).
+   * Simulation tool selector. The new simulation tool is `npusim`; on A5
+   * (ascend950) it is the default. The workspace setting
+   * `performanceTuning.simulation.tool` may pin `npusim` or the legacy
+   * `msprof`. Non-A5 SOCs always resolve to `msprof`.
+   *
+   * Note: this reflects the SOC + setting selection only. `npusim`
+   * additionally requires a <<<>>> (kernel direct-call) operator project —
+   * use {@link ConfigService.shouldUseNewSimulationTool} (which takes the
+   * project type) for the effective routing decision; other project types
+   * fall back to the msprof flow.
    */
   static getSimulationTool(): SimulationTool {
     const configured = ConfigService.readOpDevtoolsSetting<string>('performanceTuning.simulation.tool');
 
-    if (configured === 'npu-emulate' || configured === 'msprof') {
+    if (configured === 'npusim' || configured === 'msprof') {
       return configured;
     }
 
-    return isAscendA5ProfilerCannSoc(resolveEffectiveCannSoc()) ? 'npu-emulate' : 'msprof';
+    return isAscendA5ProfilerCannSoc(resolveEffectiveCannSoc()) ? 'npusim' : 'msprof';
   }
 
-  /** True when the on-board analysis should open the new-tool data-collection dialog (A5 + npu-compute). */
-  static shouldUseNewOnBoardTool(): boolean {
-    return isAscendA5ProfilerCannSoc(resolveEffectiveCannSoc())
+  /**
+   * True when the on-board analysis should open the new-tool data-collection
+   * dialog. Requires all of: A5 (ascend950) SOC, the `npu-compute` tool
+   * selected, AND a <<<>>> (kernel direct-call) operator project
+   * ('ascend-c' / 'cann' / 'torch-library'). Otherwise the legacy msprof flow
+   * is used. An unknown/omitted project type resolves to false (safe fallback).
+   */
+  static shouldUseNewOnBoardTool(projectType?: string | null): boolean {
+    return isNewProfilerToolSupportedForProject(resolveEffectiveCannSoc(), projectType)
       && ConfigService.getOnBoardTool() === 'npu-compute';
   }
 
   /**
    * True when the simulation analysis should open the new-tool data-collection
-   * dialog (A5 + npu-emulate).
+   * dialog. Requires all of: A5 (ascend950) SOC, the `npusim` tool
+   * selected, AND a <<<>>> (kernel direct-call) or standard-custom operator
+   * project ('ascend-c' / 'cann' / 'torch-library' / 'standard-custom' /
+   * 'ascend'). Otherwise the legacy msprof flow is used. An unknown/omitted
+   * project type resolves to false (safe fallback).
    */
-  static shouldUseNewSimulationTool(): boolean {
-    return isAscendA5ProfilerCannSoc(resolveEffectiveCannSoc())
-      && ConfigService.getSimulationTool() === 'npu-emulate';
+  static shouldUseNewSimulationTool(projectType?: string | null): boolean {
+    return isNewProfilerToolSupportedForProject(resolveEffectiveCannSoc(), projectType)
+      && ConfigService.getSimulationTool() === 'npusim';
   }
 
   /**
@@ -1105,15 +1144,17 @@ export class ConfigService {
     const memcheck = ConfigService.readOpDevtoolsSetting<boolean>('sanitizer.memory');
     const npumemcheck = ConfigService.readOpDevtoolsSetting<boolean>('sanitizer.memCheck');
     const synccheck = ConfigService.readOpDevtoolsSetting<boolean>('sanitizer.sync');
+    const npuracecheck = ConfigService.readOpDevtoolsSetting<boolean>('sanitizer.raceCheck');
+    const npuinitcheck = ConfigService.readOpDevtoolsSetting<boolean>('sanitizer.initCheck');
     const racecheck = ConfigService.readOpDevtoolsSetting<boolean>('sanitizer.race');
     const initcheck = ConfigService.readOpDevtoolsSetting<boolean>('sanitizer.uninitialized');
     const memoryLeak = ConfigService.readOpDevtoolsSetting<boolean>('sanitizer.memoryLeak');
     const allocUnused = ConfigService.readOpDevtoolsSetting<boolean>('sanitizer.allocUnused');
     // A2/A3 SOC only ships mssanitizer — the persisted toolType is ignored
-    // there; npu-check is a <<<>>>-operator-project-only tool — the persisted
-    // value is likewise ignored for every other project type. Every other case
-    // honors a valid persisted value and falls back to the project-aware
-    // default otherwise.
+    // there; npu-check supports <<<>>> and standard-custom operator projects
+    // only — the persisted value is likewise ignored for every other project
+    // type. Every other case honors a valid persisted value and falls back to
+    // the project-aware default otherwise.
     const projectType = getProjectByPath(projectPath)?.project_type ?? null;
     const toolType: SanitizerConfig['toolType'] = ConfigService.getDefaultSanitizerToolType(projectType) === 'mssanitizer'
       ? 'mssanitizer'
@@ -1129,6 +1170,8 @@ export class ConfigService {
       || memcheck !== undefined
       || npumemcheck !== undefined
       || synccheck !== undefined
+      || npuracecheck !== undefined
+      || npuinitcheck !== undefined
       || racecheck !== undefined
       || initcheck !== undefined
       || memoryLeak !== undefined
@@ -1143,6 +1186,8 @@ export class ConfigService {
         tool: {
           memcheck: DEFAULT_SANITIZER_DETECTION_OPTIONS.tool.memcheck,
           npumemcheck: DEFAULT_SANITIZER_DETECTION_OPTIONS.tool.npumemcheck,
+          npuracecheck: DEFAULT_SANITIZER_DETECTION_OPTIONS.tool.npuracecheck,
+          npuinitcheck: DEFAULT_SANITIZER_DETECTION_OPTIONS.tool.npuinitcheck,
           racecheck: DEFAULT_SANITIZER_DETECTION_OPTIONS.tool.racecheck,
           initcheck: DEFAULT_SANITIZER_DETECTION_OPTIONS.tool.initcheck,
         },
@@ -1175,6 +1220,14 @@ export class ConfigService {
 
     if (synccheck !== undefined) {
       tool.synccheck = synccheck;
+    }
+
+    if (npuracecheck !== undefined) {
+      tool.npuracecheck = npuracecheck;
+    }
+
+    if (npuinitcheck !== undefined) {
+      tool.npuinitcheck = npuinitcheck;
     }
 
     if (racecheck !== undefined) {

@@ -154,6 +154,7 @@ import {
   COMMAND_SIDEBAR_ACTIONS_QUICK_PICK,
   COMMAND_SIDEBAR_SANITIZER_REPORT_SELECT,
   COMMAND_SIDEBAR_SANITIZER_REPORT_COPY_PATH,
+  COMMAND_SIDEBAR_SANITIZER_REPORT_OPEN_FILE,
   COMMAND_SIDEBAR_SANITIZER_REPORT_TOGGLE_MARK,
   COMMAND_SIDEBAR_SANITIZER_REPORT_MARK,
   COMMAND_SIDEBAR_SANITIZER_REPORT_UNMARK,
@@ -1019,9 +1020,12 @@ export async function activate(context: vscode.ExtensionContext) {
       const operatorNames = await getOperatorNamesFromSelection();
       const compileOption = await getCompileOptionForSelectedOperators();
 
-      // A5 + npu-compute: open the unified data-collection dialog instead of the
-      // legacy quick-options panel / direct msprof flow.
-      if (ConfigService.shouldUseNewOnBoardTool()) {
+      // A5 (ascend950) + <<<>>> operator project + npu-compute: open the
+      // unified data-collection dialog instead of the legacy quick-options
+      // panel / direct msprof flow. Other project types keep the msprof flow.
+      const onboardProjectType = (await homeMethods.getProjectType()).projectType;
+
+      if (ConfigService.shouldUseNewOnBoardTool(onboardProjectType)) {
         setPendingDataCollectionType('onboard');
         await vscode.commands.executeCommand(COMMAND_DATA_COLLECTION_CONFIG);
 
@@ -1073,9 +1077,13 @@ export async function activate(context: vscode.ExtensionContext) {
       const operatorNames = await getOperatorNamesFromSelection();
       const compileOption = await getCompileOptionForSelectedOperators();
 
-      // A5 + npu-emulate: open the unified data-collection
-      // dialog instead of the legacy quick-options panel / direct msprof flow.
-      if (ConfigService.shouldUseNewSimulationTool()) {
+      // A5 (ascend950) + <<<>>> / standard-custom operator project +
+      // npusim: open the unified data-collection dialog
+      // instead of the legacy quick-options panel / direct msprof flow. Other
+      // project types keep the msprof flow.
+      const simulationProjectType = (await homeMethods.getProjectType()).projectType;
+
+      if (ConfigService.shouldUseNewSimulationTool(simulationProjectType)) {
         setPendingDataCollectionType('simulate');
         await vscode.commands.executeCommand(COMMAND_DATA_COLLECTION_CONFIG);
 
@@ -1333,6 +1341,26 @@ export async function activate(context: vscode.ExtensionContext) {
       }
 
       await operateTreeProvider.copySanitizerReportPath(reportPath);
+    },
+  );
+  const sidebarSanitizerReportOpenFileCommand = vscode.commands.registerCommand(
+    COMMAND_SIDEBAR_SANITIZER_REPORT_OPEN_FILE,
+    async (arg: string | {
+      id?: string;
+      command?: { arguments?: unknown[] }
+    }) => {
+      const raw = typeof arg === 'string'
+        ? arg
+        : String(arg?.command?.arguments?.[0] ?? arg?.id ?? '');
+      const reportPath = raw.startsWith('sanitizer-report:')
+        ? decodeURIComponent(raw.replace(/^sanitizer-report:/, ''))
+        : raw;
+
+      if (!reportPath) {
+        return;
+      }
+
+      await operateTreeProvider.openSanitizerReportFile(reportPath);
     },
   );
   const sidebarSanitizerReportToggleMarkCommand = vscode.commands.registerCommand(
@@ -2250,7 +2278,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  // A5 new-tool (npu-compute / npu-emulate) unified "数据采集配置" dialog. The entry
+  // A5 new-tool (npu-compute / npusim) unified "数据采集配置" dialog. The entry
   // command stashes the collection type (on-board / simulation) via
   // setPendingDataCollectionType before invoking this, so the panel preselects it.
   // Constructed after the sanitizer provider so the pre-existing WebviewProvider
@@ -2315,6 +2343,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(sidebarOpenHelpCommand);
   context.subscriptions.push(sidebarSanitizerReportSelectCommand);
   context.subscriptions.push(sidebarSanitizerReportCopyPathCommand);
+  context.subscriptions.push(sidebarSanitizerReportOpenFileCommand);
   context.subscriptions.push(sidebarSanitizerReportToggleMarkCommand);
   context.subscriptions.push(sidebarSanitizerReportMarkCommand);
   context.subscriptions.push(sidebarSanitizerReportUnmarkCommand);

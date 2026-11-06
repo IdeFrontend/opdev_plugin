@@ -25,7 +25,7 @@
 | [`performance-zh.md`](./performance-zh.md) | 仿真 / 上板 msprof 流程与结果树 |
 | [`profiling-report-integration-zh.md`](./profiling-report-integration-zh.md) | `.rep` / `.ncrep` 查看器面板（profiling-report 库） |
 | [`simulator-options-spec-zh.md`](./simulator-options-spec-zh.md) | 仿真快捷选项、指标白名单、`msprof op simulator` 命令 |
-| [`onboard_simulation_interaction.md`](./onboard_simulation_interaction.md) | 仿真分析 / 上板分析交互说明：npu-compute、npu-emulate、msprof 流程与配置 |
+| [`onboard_simulation_interaction.md`](./onboard_simulation_interaction.md) | 仿真分析 / 上板分析交互说明：npu-compute、npusim、msprof 流程与配置 |
 | [`dump-tensor-zh.md`](./dump-tensor-zh.md) | DumpTensor 集成：队列、`.bin` 导入、原生树视图 |
 | [`msagent-zh.md`](./msagent-zh.md) | 可选的 msAgent 桥接 |
 

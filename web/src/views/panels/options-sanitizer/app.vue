@@ -36,7 +36,7 @@ import {
 const { themeConfig } = useTheme();
 const isExecuting = ref(false);
 const isTritonProject = ref(false);
-/** npu-check 仅支持 <<<>>>（Ascend C）算子工程；其他工程类型强制 mssanitizer。 */
+/** npu-check 仅支持 <<<>>>（Ascend C）与标准自定义算子工程；其他工程类型强制 mssanitizer。 */
 const isNpuCheckProjectSupported = ref(false);
 /** When true, workspace `sanitizer.showQuickOptions` is false (tree runs without opening this panel). */
 const doNotShowAgain = ref(false);
@@ -50,6 +50,8 @@ const form = ref({
   tool: {
     memcheck: true,
     npumemcheck: true,
+    npuracecheck: true,
+    npuinitcheck: true,
     synccheck: true,
     racecheck: true,
     initcheck: true,
@@ -124,8 +126,9 @@ async function loadSanitizerForm() {
 
   isA2A3Environment.value = isAscendA2A3CannSoc(socVersion);
 
-  // A2/A3 SOC only ships mssanitizer; npu-check is <<<>>>-project-only —
-  // either way the persisted toolType is ignored and mssanitizer is forced.
+  // A2/A3 SOC only ships mssanitizer; npu-check supports <<<>>> and
+  // standard-custom projects only — either way the persisted toolType is
+  // ignored and mssanitizer is forced.
   if (!isNpuCheckAvailable.value) {
     form.value.toolType = 'mssanitizer';
   }
@@ -146,6 +149,14 @@ async function loadSanitizerForm() {
 
   if (options.sync !== undefined) {
     form.value.tool.synccheck = options.sync;
+  }
+
+  if (options.raceCheck !== undefined) {
+    form.value.tool.npuracecheck = options.raceCheck;
+  }
+
+  if (options.initCheck !== undefined) {
+    form.value.tool.npuinitcheck = options.initCheck;
   }
 
   if (options.race !== undefined) {
@@ -187,6 +198,8 @@ function buildSavePayload(): SanitizerOptions {
     memory: form.value.tool.memcheck,
     memCheck: form.value.tool.npumemcheck,
     sync: form.value.tool.synccheck,
+    raceCheck: form.value.tool.npuracecheck,
+    initCheck: form.value.tool.npuinitcheck,
     race: form.value.tool.racecheck,
     uninitialized: form.value.tool.initcheck,
     memoryLeak: form.value.memcheckOption['leak-check'],
@@ -376,26 +389,22 @@ const handleConfirm = async () => {
               {{ t('web.options.sanitizer.npuSyncCheck') }}
             </a-checkbox>
           </div>
-          <!-- npu-check 竞争检测暂未开发完毕，下个版本开放
           <div class="check-item-row">
             <a-checkbox
-              v-model:checked="form.tool.racecheck"
+              v-model:checked="form.tool.npuracecheck"
               @change="saveSanitizerForm"
             >
               {{ t('web.options.sanitizer.npuRaceCheck') }}
             </a-checkbox>
           </div>
-          -->
-          <!-- npu-check 未初始化检测暂未开发完毕，下个版本开放
           <div class="check-item-row">
             <a-checkbox
-              v-model:checked="form.tool.initcheck"
+              v-model:checked="form.tool.npuinitcheck"
               @change="saveSanitizerForm"
             >
               {{ t('web.options.sanitizer.npuInitCheck') }}
             </a-checkbox>
           </div>
-          -->
         </template>
 
         <div

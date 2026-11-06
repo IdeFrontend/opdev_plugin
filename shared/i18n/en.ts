@@ -70,7 +70,9 @@ export default {
   'debug.autoAdaptNoBinary':
     'Could not auto-adapt msdebug target: no debug binary found under the operator build/ directory. Run NPU/CPU debug build first, then retry.',
   'debug.targetBinaryMissing':
-    'Cannot start debug: the launch target binary does not exist. The debug build may have failed or been stopped — run a successful NPU/CPU debug build first, then retry.',
+    'Cannot start debug: the launch target binary does not exist (checked path: {{target}}). The debug build may have failed or been stopped — run a successful NPU/CPU debug build first, then retry. If the path does not match the actual build artifact, check the target entry in .vscode/launch.json.',
+  'debug.remoteTargetConfigMissing':
+    'Cannot start debug: the remote-debug config is missing remoteConfig.remoteWorkspaceFolder. Fill it in .vscode/launch.json first, then retry.',
 
   // extension
   'extension.openWorkspaceFirst': 'Please open a workspace first',
@@ -167,7 +169,7 @@ export default {
   'build.workspacePathNotFound': 'Workspace path not found',
   'build.runFailed': 'Run failed {{output}}',
   'build.runFailedQemuSegfault': 'Run failed (likely architecture mismatch: binary was built for a different CPU, e.g. aarch64, but is running under QEMU on x86_64). Run on a matching host or rebuild in this environment. {{output}}',
-  'build.runFailedPyascRuntime': 'PyAsc run failed: Ascend runtime library not found (e.g. runtime_camodel). Set the project Ascend env script to the CANN env script (e.g. source /usr/local/Ascend/ascend-toolkit/set_env.sh) and ensure CANN runtime is installed. See design-docs/run-integration.md. {{output}}',
+  'build.runFailedPyascRuntime': 'PyAsc run failed: Ascend runtime library not found (e.g. runtime_camodel). Set the project Ascend env script to the CANN env script (e.g. source /usr/local/Ascend/ascend-toolkit/set_env.sh) and ensure CANN runtime is installed. See docs/run-integration.md. {{output}}',
   'build.runSuccess': 'Run succeeded',
   'build.getRunCommandFailed': 'Failed to get run command: {{error}}',
   'build.executeFailed': 'Execution failed {{output}}',
@@ -271,6 +273,9 @@ export default {
   'build.compileFailedThrow': 'Compile operator failed: {{output}}',
   'build.executeFailedThrow': 'Execution failed: {{output}}',
   'build.simulationFailedThrow': 'Simulation analysis failed: {{output}}',
+  'build.newProfilerToolUnsupported': 'npu-compute / npusim are only supported for <<<>>> (kernel direct-call) operator projects on ascend950 environments. Please use the msprof on-board/simulation flow for the current project.',
+  'performanceTuning.simulation.tool.notA5ResetToMsprof': 'The current environment does not support the npusim simulation tool; it has been automatically reset to msprof. npusim is only available on A5 (ascend950) environments.',
+  'performanceTuning.onBoard.tool.notA5ResetToMsprof': 'The current environment does not support the npu-compute on-board tool; it has been automatically reset to msprof. npu-compute is only available on A5 (ascend950) environments.',
 
   // project (additional)
   'project.invalidProjectId': 'Invalid project path',
@@ -482,6 +487,7 @@ export default {
   'web.sanitizerPanel.other': 'Other',
   'web.sanitizerPanel.problem': 'Problem',
   'web.sanitizerPanel.selectReportHint': 'Select a report on the left to view detection result',
+  'web.sanitizerPanel.openFileFailed': 'Failed to open file: {{path}}',
   'web.sanitizerPanel.handler.illegalRead': 'Illegal read/write issues occur when operator code reads or writes memory that was not allocated. This usually occurs in GM or on-chip memory, caused by mismatched GM allocation/access range or by exceeding on-chip hardware capacity.',
   'web.sanitizerPanel.handler.illegalWrite': 'Illegal read/write issues occur when operator code reads or writes memory that was not allocated. This usually occurs in GM or on-chip memory, caused by mismatched GM allocation/access range or by exceeding on-chip hardware capacity.',
   'web.sanitizerPanel.handler.outOfBounds': 'AI Core is the compute core of Ascend AI processors. Without explicit inter-core synchronization, if cores access overlapping GM regions and at least one core writes, multi-core stomp may occur. Ownership-based checking reports out-of-bounds when another core accesses memory owned by a different core.',
@@ -640,7 +646,7 @@ export default {
   'web.options.onboard.resourceConflict': 'Resource conflict ratio',
   'web.options.onboard.startNow': 'Start now',
 
-  // web data-collection-config (A5 new-tool npu-compute / npu-emulate dialog)
+  // web data-collection-config (A5 new-tool npu-compute / npusim dialog)
   'web.dataCollection.title': 'Data Collection Config',
   'web.dataCollection.collectionType': 'Collection type',
   'web.dataCollection.simulate': 'Simulate',
@@ -721,9 +727,9 @@ export default {
   'profilingReport.loading': 'Loading profiling report...',
   'profilingReport.noData': 'No profiling data loaded.',
   'profilingReport.fetchFailed': 'Failed to fetch profiling data',
-  'profilingReport.cannbotSent': 'Sent report data to CANNBot',
-  'profilingReport.cannbotFailed': 'Failed to call CANNBot: {{error}}',
-  'profilingReport.cannbotNotInstalled': 'Failed to call "CANNBot Analysis". Please verify whether the CANNWork plugin is installed and its version is correct:\n1. If the CANNWork extension is not installed, search for and install "CANNWork" in "Extensions" first\n2. If the CANNWork version is earlier than 2.0.0, upgrade the plugin to the latest version',
+  'profilingReport.cannbotSent': 'Sent report data to CANNWork',
+  'profilingReport.cannbotFailed': 'Failed to call CANNWork: {{error}}',
+  'profilingReport.cannbotNotInstalled': 'Failed to call "CANNWork Analysis". Please verify whether the CANNWork plugin is installed and its version is correct:\n1. If the CANNWork extension is not installed, search for and install "CANNWork" in "Extensions" first\n2. If the CANNWork version is earlier than 2.0.0, upgrade the plugin to the latest version',
   'profilingReport.hintsPublishedInProblems': 'Performance hints published in Problems',
   'profilingReport.openHintsInProblems': 'Open performance hints in Problems',
 

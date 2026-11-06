@@ -44,7 +44,7 @@ export const COMMAND_ON_BOARD_OPTIONS = `${COMMAND_PREFIX}.onBoardOptions`;
 
 export const COMMAND_SANITIZER_OPTIONS = `${COMMAND_PREFIX}.sanitizerOptions`;
 
-// A5 new-tool (npu-compute / npu-emulate) data-collection config dialog.
+// A5 new-tool (npu-compute / npusim) data-collection config dialog.
 export const COMMAND_DATA_COLLECTION_CONFIG = `${COMMAND_PREFIX}.dataCollectionConfig`;
 
 export const COMMAND_IMPORT_DUMP_TENSOR_BIN_FILE = `${COMMAND_PREFIX}.importDumpTensorBinFile`;
@@ -74,7 +74,7 @@ export const VIEW_OPTIONS_ON_BOARD = 'options-on-board';
 
 export const VIEW_OPTIONS_SANITIZER = 'options-sanitizer';
 
-// A5 new-tool (npu-compute / npu-emulate) data-collection config dialog panel.
+// A5 new-tool (npu-compute / npusim) data-collection config dialog panel.
 export const VIEW_DATA_COLLECTION_CONFIG = 'data-collection-config';
 
 export const VIEW_OPTIONS_ST_TEST = 'options-st-test';
@@ -90,8 +90,8 @@ export const PROFILING_REPORT_PANEL_TYPE = `${FLAVOR_VIEW_PREFIX}ProfilingReport
 /** Custom readonly editor for binary `.npu-rep` / `.npu.rep` (must match package.json). */
 export const NPU_REP_EDITOR_VIEW_TYPE = 'opdevtoolsNpuRepViewer';
 
-// cannbot (CANNAssist) plugin command: fills its chat input box with the given text.
-export const CANN_ASSIST_SET_INPUT_TEXT = 'cannwork.setInputText';
+// cannbot (CANNWork) plugin command: invokes its agent with the given prompt text, resolves to { sessionId }.
+export const CANN_ASSIST_INVOKE_AGENT = 'cannwork.invokeAgent';
 
 // Folder right-click menu commands
 export const COMMAND_MARK_AS_OPERATOR_PROJECT = `${COMMAND_PREFIX}.markAsOperatorProject`;
@@ -198,6 +198,8 @@ export const COMMAND_SIDEBAR_OPEN_HELP = `${COMMAND_PREFIX}.sidebar.openHelp`;
 export const COMMAND_SIDEBAR_SANITIZER_REPORT_SELECT = `${COMMAND_PREFIX}.sidebar.sanitizer.report.select`;
 
 export const COMMAND_SIDEBAR_SANITIZER_REPORT_COPY_PATH = `${COMMAND_PREFIX}.sidebar.sanitizer.report.copyPath`;
+
+export const COMMAND_SIDEBAR_SANITIZER_REPORT_OPEN_FILE = `${COMMAND_PREFIX}.sidebar.sanitizer.report.openFile`;
 
 export const COMMAND_SIDEBAR_SANITIZER_REPORT_TOGGLE_MARK = `${COMMAND_PREFIX}.sidebar.sanitizer.report.toggleMark`;
 

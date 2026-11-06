@@ -16,7 +16,7 @@
 | 编译部署与运行 | 一键完成算子编译、部署与运行。 |
 | 算子调试 | 支持CPU孪生调试和NPU上板调试。 |
 | 异常检测 | 集成msSanitizer、npu-check工具，检测算子的内存、竞争、同步等潜在问题。 |
-| 性能调优 | 集成msprof、npu-compute、npu-emulate工具，完成上板和仿真性能数据采集，并提供可视化报告。 |
+| 性能调优 | 集成msprof、npu-compute、npusim工具，完成上板和仿真性能数据采集，并提供可视化报告。 |
 
 > **名词说明**：标准自定义算子工程指与 [ops-math](https://gitcode.com/cann/ops-math) 等算子样例仓工程框架一致的自定义算子工程，工程内包含算子实现代码和配套的example测试代码，是最常用的算子工程形态。
 
@@ -29,7 +29,7 @@ flowchart LR
     View["结果展示<br/>（树视图、报告页面）"]
   end
   subgraph Env["算子开发环境（已安装 CANN）"]
-    Tools["CANN 工具链<br/>（编译器、msdebug、<br/>msSanitizer、npu-compute、<br/>msprof、npu-emulate）"]
+    Tools["CANN 工具链<br/>（编译器、msdebug、<br/>msSanitizer、npu-compute、<br/>msprof、npusim）"]
   end
   UI -->|生成并执行命令| Tools
   Tools -->|报告与日志| View
@@ -54,14 +54,14 @@ flowchart LR
 
 ### 环境准备
 
-支持以下两种环境，任选其一即可，详细步骤请参见《[使用操作文档](docs/user-guide.md)》：
+支持以下两种环境，任选其一即可，详细步骤请参见《[使用操作文档](https://gitcode.com/cann/asc-vscode/blob/ascend-c-toolkit/docs/user_guide.md)》：
 
 - 云上环境（推荐）：在[CANNLab](https://gitcode.com/org/cann/cannlab/environment)创建并启动连接云上环境，即可直接使用插件。
 - 本地环境：准备一台已安装CANN的Linux环境（物理机或容器均可），可通过VS Code的Remote - SSH插件从Windows本机连接远端环境，或使用CANNLab提供的VS Code本地连接方式直接接入。
 
 ### 开发流程
 
-算子开发整体分为以下五步，详细操作请参阅《[使用操作文档](docs/user-guide.md)》：
+算子开发整体分为以下五步，详细操作请参阅《[使用操作文档](https://gitcode.com/cann/asc-vscode/blob/ascend-c-toolkit/docs/user_guide.md)》：
 
 1. 创建算子工程。
 2. 开发算子：编写算子代码，完成编译和运行。
@@ -99,4 +99,4 @@ git tag -a v1.0.1 -m "Fixed memory leak issue"
 - [npu-check用户手册](https://gitcode.com/cann/asc-tools/blob/experimental/npu_tools/npu_check/npu_check.md)
 - [npu-compute使用文档](https://gitcode.com/cann/asc-tools/blob/experimental/docs/06_npu_compute.md)
 - [msopprof使用文档](https://gitcode.com/Ascend/msopprof/blob/master/docs/zh/user_guide/msopprof_user_guide.md)
-- [性能分析报告功能说明](./profiling-report.md)
+- [性能分析报告功能说明](https://gitcode.com/cann/asc-vscode/blob/ascend-c-toolkit/profiling-report.md)

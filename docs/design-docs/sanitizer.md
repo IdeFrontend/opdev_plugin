@@ -147,6 +147,7 @@ sequenceDiagram
 - **目标二进制：** `strategy.getProfilerTargetFile` —— **ascend** 策略读取 `exampleBuildConfig.targetFile`（工作区设置，回退到 `OperatorPluginRegistry.getDefaultPaths`）；**cann** / **pyasc** / **triton** 读取 `build_op` 的deploy键（[`workspace-settings.md`](./workspace-settings.md#what-is-not-in-workspace-settings)）；可选的 `operatorNames` 会为标准自定义算子重写 `test_aclnn_*` 片段。
 - **cann策略**（`cann-strategy.ts`）：拼装 `mssanitizer` 命令，包含 `tool`（`memcheck` / `racecheck` / `initcheck`）、memcheck选项（`leak-check` / `check-unused-memory`）、`log-level`、`max-debuglog-size`、`block-id`、位于 `<workspaceRoot>/<ideConfig>/mindstudio_sanitizer_log/mssanitizer_<ts>.log` 的 `--log-file`，前面加CANN环境加载 + `cdBuildCmd`（`mkdir -p <op>/build && cd <op>/build`）。
 - **ascend策略**（`ascend-strategy.ts`）：选项集合相同，`--log-file` 位于同一工作区根目录 `<workspaceRoot>/<ideConfig>/mindstudio_sanitizer_log/mssanitizer_<ts>.log`（读取方只在该目录查找；仅当未知工作区目录时才使用 `operator.op_path`），前面加CANN环境加载 + cd到算子路径（`cdCmd`）。
+- **npu-check 命令**（同策略经 `addSanitizerToolOptions`）：`--tool` 取值来自 npu-check 专属工具键——`npumemcheck` / `synccheck` / `npuracecheck` / `npuinitcheck` 映射为 `memcheck` / `synccheck` / `racecheck` / `initcheck`（mssanitizer 的 `memcheck` / `racecheck` / `initcheck` 字段不会泄漏进 npu-check 运行）；`--log-file` 位于 `<workspaceRoot>/<ideConfig>/npu-check-log/npu-check_<ts>.log`。
 
 异常检测行的运行时配置：sanitizer配置DAO `ConfigService.getSanitizerConfig(projectPath, op)` —— 配置键及其映射见 [`workspace-settings.md`](./workspace-settings.md#sanitizer-op-devtoolssanitizer)。仅缓存的字段（如 **`fileMapLists.sanitizer`** 与 **`sanitizerPythonTarget`**）保存在 `.vscode/cache.json` 中。
 

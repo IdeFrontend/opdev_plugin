@@ -14,6 +14,7 @@ const mockCreateWebviewPanel = jest.fn();
 const mockShowErrorMessage = jest.fn();
 const mockShowInformationMessage = jest.fn();
 const mockExecuteCommand = jest.fn();
+const mockGetExtension = jest.fn();
 
 jest.mock('i18next', () => ({ t: (key: string, opts?: Record<string, string>) => (opts ? `${key}:${JSON.stringify(opts)}` : key) }));
 
@@ -26,12 +27,20 @@ jest.mock('@plugin/core/view/webview-theme', () => ({
 
 jest.mock('@plugin/service/settings-loader', () => ({ SettingsLoader: { getCannbotPromptOverride: jest.fn() } }));
 
+const mockResolveProfilingSourceFile = jest.fn(async () => null as string | null);
+
+jest.mock('@plugin/helpers/resolve-profiling-source-file', () => ({ resolveProfilingSourceFile: (...args: unknown[]) => mockResolveProfilingSourceFile(...args) }));
+
 jest.mock('vscode', () => {
   const pathModule = jest.requireActual<typeof import('path')>('path');
 
   return {
     env: { language: 'en' },
     ViewColumn: { Active: 1 },
+    FileType: {
+      File: 1,
+      Directory: 2,
+    },
     Uri: {
       file: (fsPath: string) => ({
         fsPath,
@@ -39,12 +48,30 @@ jest.mock('vscode', () => {
       }),
       joinPath: (base: { fsPath: string }, ...segments: string[]) => ({ fsPath: pathModule.join(base.fsPath, ...segments) }),
     },
+    RelativePattern: jest.fn(function RelativePattern(
+      this: { base: unknown;
+        pattern: string },
+      base: unknown,
+      pattern: string,
+    ) {
+      this.base = base;
+      this.pattern = pattern;
+    }),
     window: {
       createWebviewPanel: mockCreateWebviewPanel,
       showErrorMessage: mockShowErrorMessage,
       showInformationMessage: mockShowInformationMessage,
     },
     commands: { executeCommand: mockExecuteCommand },
+    extensions: { getExtension: mockGetExtension },
+    workspace: {
+      workspaceFolders: undefined,
+      fs: {
+        stat: jest.fn(),
+        readFile: jest.fn(),
+      },
+      findFiles: jest.fn(async () => []),
+    },
   };
 }, { virtual: true });
 
@@ -99,7 +126,8 @@ describe('ProfilingReportPanel', () => {
     panels = [];
     mockShowErrorMessage.mockResolvedValue(undefined);
     mockShowInformationMessage.mockResolvedValue(undefined);
-    mockExecuteCommand.mockResolvedValue(undefined);
+    mockExecuteCommand.mockResolvedValue({ sessionId: 'session-1' });
+    mockGetExtension.mockReturnValue(undefined);
     mockTransformDistHtml.mockResolvedValue('<html>profiling</html>');
     mockCreateWebviewPanel.mockImplementation((_type, _title, _column, options) => {
       const webview = createWebview();
@@ -199,8 +227,24 @@ describe('ProfilingReportPanel', () => {
         fileName: 'sample.rep',
         filePath,
         collectedAt: expect.any(String),
+        suduWorkerUrl: `webview://${path.join(root, 'out', 'web', 'sudu', 'worker.js')}`,
       });
     expect(JSON.stringify(panel.webview.postMessage.mock.calls)).not.toContain('base64');
+  });
+
+  it('injects worker-src (with blob:) into the profiling-report CSP for the Sudu worker', async () => {
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    expect(mockTransformDistHtml)
+      .toHaveBeenCalledWith(
+        expect.any(String),
+        expect.anything(),
+        expect.stringContaining('profiling-report'),
+        expect.objectContaining({
+          workerSource: 'vscode-webview://test blob:',
+          scriptSource: 'vscode-webview://test',
+        }),
+      );
   });
 
   it('includes the report absolute path and mtime as collectedAt in the load message', async () => {
@@ -248,18 +292,139 @@ describe('ProfilingReportPanel', () => {
       .toHaveBeenCalledTimes(1);
     expect(mockExecuteCommand)
       .toHaveBeenCalledWith(
-        'cannwork.setInputText',
+        'cannwork.invokeAgent',
         '调用技能 tool-perf-analysis 分析下方报告，按其流程与固定框架输出。\n'
         + `报告路径：${filePath}\n`
         + '报告名称：sample.rep\n'
         + '报告章节：compute\n'
         + '算子名称：Add\n'
-        + `采集时间：${formatLocalDateTime('2026-08-13T09:41:00Z')}\n`,
-        { autoSend: true },
+        + `采集时间：${formatLocalDateTime('2026-08-13T09:41:00Z')}\n`
+        + 'isSim：false\n',
       );
     expect(mockShowInformationMessage)
       .toHaveBeenCalledWith('profilingReport.cannbotSent');
     expect(mockShowErrorMessage).not.toHaveBeenCalled();
+  });
+
+  it('activates an installed but inactive CANNWork before forwarding the cannbot request', async () => {
+    const mockActivate = jest.fn()
+      .mockResolvedValue(undefined);
+
+    mockGetExtension.mockReturnValue({
+      isActive: false,
+      activate: mockActivate,
+    });
+
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+    const payload = {
+      version: '1.0',
+      scope: 'summary',
+      report_name: 'sample.rep',
+      report_id: 'sample.rep',
+      report_path: filePath,
+      op_name: 'Add',
+      collected_at: '2026-08-13T09:41:00Z',
+      data: {},
+      prompt: 'prompt-text',
+    };
+
+    for (const receiver of panel.webview.receivers) {
+      receiver({
+        command: 'cannbotRequest',
+        payload,
+      });
+    }
+
+    await flushAsyncActions();
+
+    expect(mockGetExtension)
+      .toHaveBeenCalledWith('cann-pub.cannbot-toolkit');
+    expect(mockActivate)
+      .toHaveBeenCalledTimes(1);
+    expect(mockExecuteCommand)
+      .toHaveBeenCalledWith('cannwork.invokeAgent', expect.any(String));
+    expect(mockShowInformationMessage)
+      .toHaveBeenCalledWith('profilingReport.cannbotSent');
+    expect(mockShowErrorMessage).not.toHaveBeenCalled();
+  });
+
+  it('marks isSim true when the report path contains an npusim run directory', async () => {
+    const simDir = path.join(root, 'opprof', `npusim_${Date.now()}`);
+    const simFilePath = path.join(simDir, 'result.npu-rep');
+
+    fs.mkdirSync(simDir, { recursive: true });
+    fs.writeFileSync(simFilePath, 'rep-bytes');
+
+    await ProfilingReportPanel.createOrShow(context, simFilePath);
+
+    const panel = panels[0]!;
+    const payload = {
+      version: '1.0',
+      scope: 'compute',
+      report_name: 'result.npu-rep',
+      report_id: 'result.npu-rep',
+      report_path: simFilePath,
+      op_name: 'Add',
+      collected_at: '2026-08-13T09:41:00Z',
+      data: { pipeOccupancy: [] },
+      prompt: 'prompt-text',
+    };
+
+    for (const receiver of panel.webview.receivers) {
+      receiver({
+        command: 'cannbotRequest',
+        payload,
+      });
+    }
+
+    await flushAsyncActions();
+
+    expect(mockExecuteCommand)
+      .toHaveBeenCalledWith(
+        'cannwork.setInputText',
+        expect.stringContaining('isSim：true\n'),
+        { autoSend: true },
+      );
+  });
+
+  it('marks isSim true for legacy npu-emulate run directories too', async () => {
+    const simDir = path.join(root, 'opprof', `npu-emulate_${Date.now()}`);
+    const simFilePath = path.join(simDir, 'result.npu-rep');
+
+    fs.mkdirSync(simDir, { recursive: true });
+    fs.writeFileSync(simFilePath, 'rep-bytes');
+
+    await ProfilingReportPanel.createOrShow(context, simFilePath);
+
+    const panel = panels[0]!;
+    const payload = {
+      version: '1.0',
+      scope: 'compute',
+      report_name: 'result.npu-rep',
+      report_id: 'result.npu-rep',
+      report_path: simFilePath,
+      op_name: 'Add',
+      collected_at: '2026-08-13T09:41:00Z',
+      data: { pipeOccupancy: [] },
+      prompt: 'prompt-text',
+    };
+
+    for (const receiver of panel.webview.receivers) {
+      receiver({
+        command: 'cannbotRequest',
+        payload,
+      });
+    }
+
+    await flushAsyncActions();
+
+    expect(mockExecuteCommand)
+      .toHaveBeenCalledWith(
+        'cannwork.invokeAgent',
+        expect.stringContaining('isSim：true\n'),
+      );
   });
 
   it('replaces the built-in prompt line when the hidden cannbot prompt override setting is set', async () => {
@@ -291,14 +456,14 @@ describe('ProfilingReportPanel', () => {
 
     expect(mockExecuteCommand)
       .toHaveBeenCalledWith(
-        'cannwork.setInputText',
+        'cannwork.invokeAgent',
         'override-prompt\n'
         + `报告路径：${filePath}\n`
         + '报告名称：sample.rep\n'
         + '报告章节：summary\n'
         + '算子名称：Add\n'
-        + `采集时间：${formatLocalDateTime('2026-08-13T09:41:00Z')}\n`,
-        { autoSend: true },
+        + `采集时间：${formatLocalDateTime('2026-08-13T09:41:00Z')}\n`
+        + 'isSim：false\n',
       );
     expect(mockShowInformationMessage)
       .toHaveBeenCalledWith('profilingReport.cannbotSent');
@@ -322,19 +487,19 @@ describe('ProfilingReportPanel', () => {
 
     expect(mockExecuteCommand)
       .toHaveBeenCalledWith(
-        'cannwork.setInputText',
+        'cannwork.invokeAgent',
         'override-prompt\n'
         + '报告路径：\n'
         + '报告名称：\n'
         + '报告章节：summary\n'
         + '算子名称：\n'
-        + '采集时间：\n',
-        { autoSend: true },
+        + '采集时间：\n'
+        + 'isSim：false\n',
       );
   });
 
   it('shows an install prompt when the cann-assist command is not found (plugin missing)', async () => {
-    mockExecuteCommand.mockRejectedValueOnce(new Error("command 'cannwork.setInputText' not found"));
+    mockExecuteCommand.mockRejectedValueOnce(new Error("command 'cannwork.invokeAgent' not found"));
 
     await ProfilingReportPanel.createOrShow(context, filePath);
 
@@ -351,9 +516,8 @@ describe('ProfilingReportPanel', () => {
 
     expect(mockExecuteCommand)
       .toHaveBeenCalledWith(
-        'cannwork.setInputText',
+        'cannwork.invokeAgent',
         expect.any(String),
-        { autoSend: true },
       );
     expect(mockShowErrorMessage)
       .toHaveBeenCalledWith('profilingReport.cannbotNotInstalled');
@@ -599,5 +763,69 @@ describe('ProfilingReportPanel', () => {
         command: 'performanceHintsPublishedChanged',
         published: true,
       });
+  });
+
+  it('resolves missing Ascend C source via the host FS helper and replies to the webview', async () => {
+    mockResolveProfilingSourceFile.mockResolvedValueOnce('kernel void gather_2d() {}');
+
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+
+    emitReady(panel);
+    await Promise.resolve();
+    panel.webview.postMessage.mockClear();
+
+    emitMessage(panel, {
+      command: 'resolveSourceFile',
+      requestId: 'req-1',
+      fileName: '/build/gather_2d.asc',
+      basename: 'gather_2d.asc',
+    });
+    await flushAsyncActions();
+
+    expect(mockResolveProfilingSourceFile)
+      .toHaveBeenCalledWith(
+        {
+          fileName: '/build/gather_2d.asc',
+          basename: 'gather_2d.asc',
+        },
+        { reportPath: filePath },
+      );
+    expect(panel.webview.postMessage)
+      .toHaveBeenCalledWith({
+        command: 'resolveSourceFileResult',
+        requestId: 'req-1',
+        text: 'kernel void gather_2d() {}',
+      });
+    expect(mockShowErrorMessage).not.toHaveBeenCalled();
+  });
+
+  it('replies with null when the source resolve misses, without toasting', async () => {
+    mockResolveProfilingSourceFile.mockResolvedValueOnce(null);
+
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+
+    emitReady(panel);
+    await Promise.resolve();
+    panel.webview.postMessage.mockClear();
+
+    emitMessage(panel, {
+      command: 'resolveSourceFile',
+      requestId: 'req-miss',
+      fileName: '/build/missing.asc',
+      basename: 'missing.asc',
+    });
+    await flushAsyncActions();
+
+    expect(panel.webview.postMessage)
+      .toHaveBeenCalledWith({
+        command: 'resolveSourceFileResult',
+        requestId: 'req-miss',
+        text: null,
+      });
+    expect(mockShowErrorMessage).not.toHaveBeenCalled();
   });
 });

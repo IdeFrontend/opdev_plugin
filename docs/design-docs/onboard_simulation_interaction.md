@@ -1,7 +1,7 @@
 # 插件「上板分析 / 仿真分析」交互说明
 
 > 适用范围：Ascend C Toolkits插件Operate侧边栏的**性能调优**功能——仿真分析（simulation）与上板分析（onboard）。
-> 仿真工具为 `npu-emulate`，其 `collect` 子命令已在Ascend950PR&950DT系列产品环境启用并作为默认仿真工具；可通过设置切换为msprof。Ascend950PR&950DT系列产品环境的npu-compute / npu-emulate工具说明见第五、六节。
+> 仿真工具为 `npusim`，其 `record` 子命令已在Ascend950PR&950DT系列产品环境启用并作为默认仿真工具；可通过设置切换为msprof。**npu-compute / npusim只能在Ascend950PR&950DT系列产品（ascend950）环境的<<<>>>（内核调用符直调）算子工程与标准自定义算子工程中运行**，工具说明见第五、六节。
 
 **术语约定：**
 
@@ -13,7 +13,7 @@
 - [run-integration.md](./run-integration.md)：「运行算子」功能，与性能分析共用执行栈
 - [ascend-env-spec.md](./ascend-env-spec.md)：soc_series解析与spawn环境
 - [workspace-settings.md](./workspace-settings.md)：`op-devtools.performanceTuning.*` 全部配置项
-- npu-compute与npu-emulate的完整工具手册未随本仓库分发，本文第五、六节收录了其关键命令与参数说明
+- npu-compute与npusim的完整工具手册未随本仓库分发，本文第五、六节收录了其关键命令与参数说明
 
 ---
 
@@ -23,7 +23,7 @@
 
 | 分层 | 职责 |
 |------|------|
-| CLI工具 | Ascend950PR&950DT系列产品环境默认使用 `npu-compute`（上板）/ `npu-emulate`（仿真）；其他环境以及Ascend950PR&950DT系列产品切换工具后使用msprof：仿真 `msprof op simulator`、上板 `msprof op`（均在算子环境中运行） |
+| CLI工具 | Ascend950PR&950DT系列产品环境默认使用 `npu-compute`（上板）/ `npusim`（仿真）；其他环境以及Ascend950PR&950DT系列产品切换工具后使用msprof：仿真 `msprof op simulator`、上板 `msprof op`（均在算子环境中运行） |
 | 插件 | 可选的前置编译/示例编译/部署（依工程类型）、命令组装、Shell执行 |
 | 配置 | workspace设置（`op-devtools.performanceTuning.*`）；`.vscode/cache.json` 的 `fileMapLists` 记录外部报告路径 |
 | 结果UI | 树视图 `opdevtoolsPerformanceResultsTree`（报告 → 文件夹/文件叶子节点） |
@@ -42,7 +42,7 @@ flowchart LR
     BoardOpts["上板选项 webview<br/>options-on-board"]
   end
   subgraph Runtime["算子环境"]
-    CliTool["分析命令<br/>npu-compute / npu-emulate（Ascend950PR&950DT系列产品 默认）<br/>msprof op（全环境通用）"]
+    CliTool["分析命令<br/>npu-compute / npusim（Ascend950PR&950DT系列产品 默认）<br/>msprof op（全环境通用）"]
     Opprof["workspaceRoot / ideConfig / opprof / runId"]
   end
 
@@ -57,7 +57,7 @@ flowchart LR
 
 ## 二、入口与msprof分析流程（全环境通用）
 
-> **工具如何选择**：Ascend950PR&950DT系列产品环境默认（推荐）使用npu-compute（上板）/ npu-emulate（仿真），详见第五节；msprof全环境可用，是Atlas A3系列产品、Atlas A2系列产品等其他环境唯一支持的分析工具，Ascend950PR&950DT系列产品环境也可通过工具开关切换为msprof，流程见本节。
+> **工具如何选择**：Ascend950PR&950DT系列产品环境默认（推荐）使用npu-compute（上板）/ npusim（仿真），详见第五节；msprof全环境可用，是Atlas A3系列产品、Atlas A2系列产品等其他环境唯一支持的分析工具，Ascend950PR&950DT系列产品环境也可通过工具开关切换为msprof，流程见本节。
 
 ### 1. 入口
 
@@ -165,9 +165,9 @@ flowchart TD
 
 ---
 
-## 五、Ascend950PR&950DT系列产品环境的性能分析工具（npu-compute与npu-emulate）
+## 五、Ascend950PR&950DT系列产品环境的性能分析工具（npu-compute与npusim）
 
-> 以下内容基于 `ascend-c-toolkit` 分支。该分支已提供npu-compute（上板）和npu-emulate（仿真）的工具开关、「数据采集配置」弹窗、命令拼装和报告展示，在Ascend950PR&950DT系列产品（Ascend950）环境中默认启用；也可以通过工具开关改用msprof。
+> 以下内容基于 `ascend-c-toolkit` 分支。该分支已提供npu-compute（上板）和npusim（仿真）的工具开关、「数据采集配置」弹窗、命令拼装和报告展示，在Ascend950PR&950DT系列产品（Ascend950）环境的**<<<>>>（内核调用符直调）算子工程与标准自定义算子工程**中默认启用；也可以通过工具开关改用msprof。**适用范围约束：npu-compute / npusim只能在ascend950环境的<<<>>>算子工程（`ascend-c` / `cann` / `torch-library`）与标准自定义算子工程（`standard-custom` / `ascend`）中运行**，其他SOC或PyAsc、Triton等工程类型一律走msprof旧流程。
 
 ### 工具选择逻辑
 
@@ -175,15 +175,17 @@ flowchart TD
 flowchart TD
   Click["点击 上板分析 / 仿真分析"] --> Is950{"解析 soc_series<br/>是否为 Ascend950PR&950DT系列产品（Ascend950）？"}
   Is950 -->|否| Old["使用 msprof：msprof op [simulator]"]
-  Is950 -->|是| ToolCfg{"工具开关设置<br/>onBoard.tool / simulation.tool"}
+  Is950 -->|是| IsProj{"是否 <<<>>> 或标准自定义算子工程？<br/>ascend-c / cann / torch-library / standard-custom / ascend"}
+  IsProj -->|否（PyAsc / Triton 等）| Old
+  IsProj -->|是| ToolCfg{"工具开关设置<br/>onBoard.tool / simulation.tool"}
   ToolCfg -->|msprof| Old
-  ToolCfg -->|npu-compute / npu-emulate（Ascend950PR&950DT系列产品 默认）| Dialog["弹出「数据采集配置」弹窗<br/>预选对应 Collection type"]
+  ToolCfg -->|npu-compute / npusim（Ascend950PR&950DT系列产品 默认）| Dialog["弹出「数据采集配置」弹窗<br/>预选对应 Collection type"]
   Dialog --> Confirm{"用户确认"}
   Confirm -->|取消| Stop["结束，不执行"]
   Confirm -->|确认| Compile["先按现有逻辑编译 + 部署"]
   Compile --> NewTool{"Collection type"}
   NewTool -->|上板| NC["npu-compute --section ... --export result.npu-rep"]
-  NewTool -->|仿真| NS["npu-emulate collect --output result.npu-rep <产物>"]
+  NewTool -->|仿真| NS["npusim record <产物> -s Ascend950 -o <dir> -g"]
   NC --> Report["报告落入 opprof/<runId>（.npu-rep）"]
   NS --> Report
   Old --> Report
@@ -192,24 +194,24 @@ flowchart TD
 
 **设计要点**（上板与仿真均支持）：
 
-1. **两个工具开关**：`op-devtools.performanceTuning.onBoard.tool`（`npu-compute`/`msprof`）、`simulation.tool`（`npu-emulate`/`msprof`）；未配置时，Ascend950PR&950DT系列产品默认使用npu-compute / npu-emulate，其他环境默认使用msprof；非Ascend950PR&950DT系列产品环境只能使用msprof。
+1. **两个工具开关**：`op-devtools.performanceTuning.onBoard.tool`（`npu-compute`/`msprof`）、`simulation.tool`（`npusim`/`msprof`）；未配置时，Ascend950PR&950DT系列产品的<<<>>>与标准自定义算子工程默认使用npu-compute / npusim，其余（非ascend950 SOC，或PyAsc / Triton等其他工程类型）默认且始终走msprof旧逻辑。门控实现为 `ConfigService.shouldUseNewOnBoardTool(projectType)` / `shouldUseNewSimulationTool(projectType)`，判定条件 = ascend950 SOC + 支持的工程类型（`isNewProfilerToolSupportedForProject`：<<<>>>的 `ascend-c` / `cann` / `torch-library` + 标准自定义算子的 `standard-custom` / `ascend`）+ 工具开关选择新工具，三者缺一即回退msprof；执行链路 `buildService.startNewToolCollection()` 另有同条件兜底校验，绕过入口直接调用API也会被拒绝。
 2. **统一「数据采集配置」弹窗**：
    - 顶部Collection type切换（仿真/上板），从哪个入口打开就预选对应项；
    - Common面板：Output File文件选择、Force Overwrite、Target Processes（固定All）、Replay Mode（固定Application）、Application Replay Buffer（固定File）、Application Replay Mode（固定Balanced）、command Line文本域；
-   - Metrics面板：section/set下拉选择（非radio）、过滤输入、Name/Description表格；选择section与set时会校验二者是否一致；该面板仅在选择上板（npu-compute）时显示——仿真collect暂不支持任何指标参数。
+   - Metrics面板：section/set下拉选择（非radio）、过滤输入、Name/Description表格；选择section与set时会校验二者是否一致；该面板仅在选择上板（npu-compute）时显示——仿真npusim record不支持任何指标参数。
    - **command Line文本域为最终执行命令的唯一依据**（结构化选择只用于自动同步文本，用户可再手改，插件不反解析用户shell文本）。
    - 约束：所有section均可选（Ascend950PR&950DT系列产品的npu-compute已全部支持）；detailed、hccl、roofline三个set仍可见不可选（无展开定义）。
-3. **执行流程**：确认后**先按现有逻辑编译**，再由所选工具执行；npu-compute把所选set展开为多个 `--section <id>`（不用逗号/空格拼接，不加 `--set`）；npu-emulate通过 `collect --output <opprofRunDir>/result.npu-rep <产物路径>` 一次完成仿真和报告导出；报告同样输出到opprof目录，**保留 `.npu-rep` 扩展名**；成功后调用 `openProfilingReport` 自动打开，并刷新结果树（不重复打开）。
+3. **执行流程**：确认后**先按现有逻辑编译**，再由所选工具执行；npu-compute把所选set展开为多个 `--section <id>`（不用逗号/空格拼接，不加 `--set`）；npusim以 `record <产物路径> -s Ascend950 -o <opprofRunDir> -g` 一次完成仿真和报告导出（用户在command Line填写的record附加参数原样透传，`-s`/`-o`/`-g` 已带则不重复追加）；报告同样输出到opprof目录，**保留 `.npu-rep` 扩展名**；成功后调用 `openProfilingReport` 自动打开，并刷新结果树（不重复打开）。
 4. **报告类型区分**：报告目录中含 `.rep` 或 `.npu-rep` 文件时，用ProfilingReportPanel打开；只含bin/json/csv文件时，用Insight或CSV打开。插件不需要判断报告来自哪个工具。
 
 **`ascend-c-toolkit` 分支上的实现情况**：
 
-- 上板分析：`package.json` 已提供 `performanceTuning.onBoard.tool` / `performanceTuning.simulation.tool` 两个开关；Ascend950PR&950DT系列产品（Ascend950）环境默认使用 `npu-compute`，点击上板分析会弹出「数据采集配置」面板（`web/src/views/panels/data-collection-config/`），实现见 `ConfigService.shouldUseNewOnBoardTool()`、`buildNpuComputeCommand()`。
-- 仿真分析：Ascend950PR&950DT系列产品（Ascend950）环境默认使用 `npu-emulate`，点击仿真分析弹出同一个「数据采集配置」面板（Metrics面板隐藏）；确认后先编译，再执行 `npu-emulate collect --output <opprofRunDir>/result.npu-rep <产物路径>`，报告自动打开；实现见 `ConfigService.shouldUseNewSimulationTool()`、`buildNpuEmulateCommand()`。设置 `simulation.tool=msprof` 可改用第二、三节描述的msprof流程。
+- 上板分析：`package.json` 已提供 `performanceTuning.onBoard.tool` / `performanceTuning.simulation.tool` 两个开关；Ascend950PR&950DT系列产品（Ascend950）环境的<<<>>>与标准自定义算子工程默认使用 `npu-compute`，点击上板分析会弹出「数据采集配置」面板（`web/src/views/panels/data-collection-config/`），实现见 `ConfigService.shouldUseNewOnBoardTool(projectType)`、`buildNpuComputeCommand()`；其余工程类型（PyAsc / Triton等）即使在Ascend950PR&950DT系列产品环境也走msprof旧面板。
+- 仿真分析：Ascend950PR&950DT系列产品（Ascend950）环境的<<<>>>与标准自定义算子工程默认使用 `npusim`，点击仿真分析弹出同一个「数据采集配置」面板（Metrics面板隐藏）；确认后先编译，再执行 `npusim record <产物路径> -s Ascend950 -o <opprofRunDir> -g`，报告自动打开；实现见 `ConfigService.shouldUseNewSimulationTool(projectType)`、`buildNpusimCommand()`。设置 `simulation.tool=msprof` 可改用第二、三节描述的msprof流程。
 
 ---
 
-## 六、npu-compute与npu-emulate工具简介
+## 六、npu-compute与npusim工具简介
 
 ### npu-compute（上板分析工具）
 
@@ -217,18 +219,19 @@ flowchart TD
 - **前置条件**：CPU架构与包一致；glibc ≥ 2.34；libstdc++ 含 `GLIBCXX_3.4.29`（约gcc 11+）；已source匹配版本CANN。**切勿升级系统glibc**。
 - **命令格式**：`npu-compute [选项] 目标程序 [程序参数]`
 - **常用参数**：
-  - `--section <id>`：采集指标，**多个必须重复写**（逗号/空格均不合法）；当前Ascend950PR&950DT系列产品版本支持8个，且弹窗中全部可选（与 `shared/data-collection-config.ts` 的 `DATA_COLLECTION_SECTIONS` 一致）：`PipeUtilization`、`Pipeline`、`L2Cache`、`Memory`、`MemoryL0`、`MemoryUB`、`ArithmeticUtilization`、`ResourceConflictRatio`；
+  - `--section <id>`：采集指标，**多个必须重复写**（逗号/空格均不合法）；当前Ascend950PR&950DT系列产品版本支持9个，且弹窗中全部可选（与 `shared/data-collection-config.ts` 的 `DATA_COLLECTION_SECTIONS` 一致）：`PipeUtilization`、`Pipeline`、`L2Cache`、`Memory`、`MemoryL0`、`MemoryUB`、`ArithmeticUtilization`、`ResourceConflictRatio`、`PmSampling`；
   - `--list-sections`：列出支持的section；
   - `--replay-mode kernel`：kernel重放模式；
   - `-o/--export`：报告输出路径（`.npu-rep` 结尾视为文件，已存在目录则自动命名，不给则当前目录生成 `report_<时间戳>_<随机>.npu-rep`）；
   - `-i/--import`：解包 `.npu-rep`。
 - **注意**：`HardwareInfo` 默认自动采集，不能作为section；不支持嵌套采集；信号会转发给目标程序；属实验原型，每进程只重放一次Kernel启动。
 
-### npu-emulate（仿真分析工具）
+### npusim（仿真分析工具）
 
 - **定位**：SoC级芯片仿真，与板上二进制兼容；同一kernel可在仿真器与真实芯片运行。支持**精度仿真**（bit级结果）与**性能仿真**（指令流水图/IPC/roofline）。
 - **限制**：仅支持Linux与CANN环境（Windows无法运行仿真）；处理器为Ascend950PR&950DT系列产品；支持aarch64与x86_64架构。
-- **插件使用的命令**：`npu-emulate collect --output <报告文件路径> <编译产物路径>`——运行编译产物完成SoC仿真，并直接导出 `.npu-rep` 报告；当前不支持指标/section类附加参数。
+- **插件使用的命令**：`npusim record <编译产物路径> -s Ascend950 -o <报告目录> -g`——运行编译产物完成SoC仿真，并自动导出 `.npu-rep` 报告；record不支持指标/section类附加参数，其余record选项（如 `-u` 透传算子参数、`-n` 指定核）可通过弹窗command Line透传。
+- **CLI备注**：`record` / `report` 子命令；`-g` 自动生成报告（`-g vf` 额外导出VF IPC JSON，插件默认只加 `-g`）。
 - **安装要点**：随CANN分发；使用仓库代码时须打wheel并 `pip install dist/*.whl --upgrade -t ${install_path}/python/site-packages/` **覆盖安装**，否则会被CANN自带版本优先加载。
 
 ---

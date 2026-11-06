@@ -51,11 +51,15 @@ import {
   normalizeProjectPath,
 } from '@plugin/domain/models/project-model';
 import { homeMethods } from '../controller/home-controller';
-import { resolveAscendEnv } from '@plugin/domain/utils/ascend-util';
+import {
+  resolveAscendEnv, resolveEffectiveCannSoc,
+} from '@plugin/domain/utils/ascend-util';
+import { isAscendA5ProfilerCannSoc } from '@shared/msprof-onboard-env';
+import { isNewProfilerToolSupportedForProject } from '@shared/cann-env-constants';
 import { joinCommands } from '@plugin/domain/utils/command-utils';
 import {
   buildNpuComputeCommand,
-  buildNpuEmulateCommand,
+  buildNpusimCommand,
 } from '@plugin/domain/services/new-profiler-service';
 import type { DataCollectionConfig } from '@shared/data-collection-config';
 import {
@@ -118,6 +122,67 @@ export async function isRootStandardCustom(): Promise<boolean> {
 
     return false;
   }
+}
+
+/**
+ * Locate the `.npu-rep` report produced by `npusim record -g`.
+ *
+ * Layouts seen in the wild:
+ *   - deterministic: `<opprofRunDir>/result.npu-rep` (checked first by the
+ *     caller, see {@link BuildService.startNewToolCollection});
+ *   - flat: `<opprofRunDir>/npusim_<ts>_<pid>/report/*.npu-rep`;
+ *   - nested: `<opprofRunDir>/npusim_<ts>_<pid>/report/result/<...>/*.npu-rep`
+ *     — the tool may nest the report deeper under `report/`.
+ * This helper recursively walks the `npusim_*` run dirs (depth-first, files
+ * before sub-dirs, name-sorted at each level) and returns the first `.npu-rep`
+ * file found, or `undefined`.
+ */
+function findNpusimReport(opprofRunDir: string): string | undefined {
+  const collectRepFiles = (dir: string): string[] => {
+    let entries: fs.Dirent[];
+
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    }
+    catch (_) {
+      // Unreadable dir (permissions / race): skip it.
+      return [];
+    }
+
+    const repFiles = entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.npu-rep'))
+      .map((entry) => path.join(dir, entry.name))
+      .sort();
+    const subDirs = entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+
+    return [
+      ...repFiles,
+      ...subDirs.flatMap((name) => collectRepFiles(path.join(dir, name))),
+    ];
+  };
+
+  try {
+    const runDirs = fs.readdirSync(opprofRunDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith('npusim'))
+      .map((entry) => path.join(opprofRunDir, entry.name))
+      .sort();
+
+    for (const runDir of runDirs) {
+      const repFile = collectRepFiles(runDir)[0];
+
+      if (repFile) {
+        return repFile;
+      }
+    }
+  }
+  catch (error) {
+    console.warn('[findNpusimReport] Failed to locate .npu-rep:', error);
+  }
+
+  return undefined;
 }
 
 /**
@@ -252,6 +317,30 @@ export class BuildService {
   }
 
   /**
+   * New-tool (npu-compute / npusim) eligibility guard for the execution
+   * path. The sidebar / context-menu entries already route non-eligible
+   * projects to the msprof flow; this blocks direct API invocation
+   * (e.g. a stale data-collection panel) so the new tools can only ever run on
+   * ascend950 (A5) inside a <<<>>> (kernel direct-call) operator project.
+   */
+  private async guardNewProfilerToolSupportedForCurrentProject(): Promise<boolean> {
+    const projectPath = getFirstWorkspaceFolderPath();
+    const project = projectPath ? getProjectByPath(projectPath) : null;
+    const detectedType = readWorkspaceProjectTypeSetting()
+      ?? project?.project_type
+      ?? (await homeMethods.getProjectType()).projectType
+      ?? '';
+
+    if (!isNewProfilerToolSupportedForProject(resolveEffectiveCannSoc(), detectedType)) {
+      vscode.window.showErrorMessage(t('build.newProfilerToolUnsupported'));
+
+      return false;
+    }
+
+    return true;
+  }
+
+  /**
    * Build the example-build `compileOption` for simulator runs.
    *
    * Uses a single {@link resolveAscendEnv} call so the simulator directory
@@ -259,11 +348,20 @@ export class BuildService {
    * emits `SOC_VERSION` (simulator device dir for cann sim) / `NPU_ARCH` in the spawn env via
    * `executeOperatorCommand`; this option string adds the `--soc=` CLI flag
    * required by the example build after `--simulator`.
+   *
+   * On A5 (ascend950) when the new `npusim` simulation tool is selected,
+   * the `--simulator` flag is omitted — npusim does not use the CANN
+   * simulator build path. For the legacy `msprof` flow (or non-A5 SOCs) the
+   * `--simulator` flag is kept as before.
    */
   private buildSimulateExampleCompileOption(): string {
     const resolved = resolveAscendEnv({ isSimulator: true });
+    const isA5WithNpusim = isAscendA5ProfilerCannSoc(resolveEffectiveCannSoc())
+      && ConfigService.getSimulationTool() === 'npusim';
 
-    return `--simulator --soc=${resolved.socVersion}`;
+    return isA5WithNpusim
+      ? `--soc=${resolved.socVersion}`
+      : `--simulator --soc=${resolved.socVersion}`;
   }
 
   /**
@@ -960,7 +1058,7 @@ export class BuildService {
   }
 
   /**
-   * A5 new-tool collection (npu-compute for on-board, npu-emulate for simulation).
+   * A5 new-tool collection (npu-compute for on-board, npusim for simulation).
    *
    * Compiles with the legacy build sequence (build_op + the standard-custom
    * example build), then hands the compiled target to the selected prototype
@@ -973,6 +1071,13 @@ export class BuildService {
     compileOption?: string;
   }): Promise<void> {
     if (!(await this.guardSupportedProjectTypeForCurrentProject())) {
+      return;
+    }
+
+    // npu-compute / npusim only run on ascend950 in <<<>>> or
+    // standard-custom operator projects; everything else must use the msprof
+    // flow.
+    if (!(await this.guardNewProfilerToolSupportedForCurrentProject())) {
       return;
     }
 
@@ -1010,7 +1115,7 @@ export class BuildService {
     }
 
     // Per-run opprof directory the report link scans: <root>/<ideDir>/opprof/<runId>.
-    const runId = `${isSimulate ? 'npu-emulate' : 'npu-compute'}_${Date.now()}`;
+    const runId = `${isSimulate ? 'npusim' : 'npu-compute'}_${Date.now()}`;
     const opprofRunDir = joinIdeConfigPath(projectPath, 'opprof', runId);
 
     try {
@@ -1033,7 +1138,7 @@ export class BuildService {
       );
 
       const toolCmd = isSimulate
-        ? buildNpuEmulateCommand({
+        ? buildNpusimCommand({
           config: params.config,
           targetFile,
           opprofRunDir,
@@ -1072,10 +1177,16 @@ export class BuildService {
       vscode.window.showInformationMessage(t(isSimulate ? 'build.simulationSuccess' : 'build.onBoardSuccess'));
 
       // New-tool reports open through the profiling-report viewer (.npu-rep).
+      // Both tools write a deterministic file at <opprofRunDir>/result.npu-rep;
+      // npusim nests it under its own <opprofRunDir>/npusim_<ts>_<pid>/ dir
+      // (e.g. report/result/<op>/*.npu-rep) — the fallback scans recursively.
       const reportPath = path.join(opprofRunDir, NEW_TOOL_REPORT_FILENAME);
+      const resolvedReportPath = fs.existsSync(reportPath)
+        ? reportPath
+        : findNpusimReport(opprofRunDir);
 
-      if (fs.existsSync(reportPath)) {
-        await vscode.commands.executeCommand(COMMAND_OPEN_PROFILING_REPORT, reportPath);
+      if (resolvedReportPath && fs.existsSync(resolvedReportPath)) {
+        await vscode.commands.executeCommand(COMMAND_OPEN_PROFILING_REPORT, resolvedReportPath);
       }
 
       // Refresh the tree without auto-opening again (the report is already shown).

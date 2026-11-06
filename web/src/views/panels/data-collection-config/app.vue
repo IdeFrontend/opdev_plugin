@@ -157,6 +157,22 @@ function onSetRowClick(set: string) {
   applySet(set);
 }
 
+// vue-tsc 3.3.13 mis-types `.has()` on ReadonlySet inside template object-literal
+// props (TS2551 suggests `.value`), so both row-selection props live here in script.
+const setRowSelection = computed(() => ({
+  type: 'radio' as const,
+  selectedRowKeys: [selectedSetKey.value],
+  onChange: (keys: Array<string | number>) => applySet(String(keys[0])),
+  getCheckboxProps: (row: { key: string }) => ({ disabled: DATA_COLLECTION_UNSUPPORTED_SETS.has(row.key) }),
+}));
+
+const sectionRowSelection = computed(() => ({
+  type: 'checkbox' as const,
+  selectedRowKeys: selectedSectionKeys.value,
+  onChange: (keys: Array<string | number>) => setSections(keys.map(String)),
+  getCheckboxProps: (row: { key: string }) => ({ disabled: DATA_COLLECTION_UNSUPPORTED_SECTIONS.has(row.key) }),
+}));
+
 // Force Overwrite toggles feed the commandLine (`--force`).
 watch(() => config.common.forceOverwrite, () => {
   if (!syncingMetrics && !seeding) {
@@ -164,7 +180,7 @@ watch(() => config.common.forceOverwrite, () => {
   }
 });
 
-// npu-compute (onboard) takes `--section` flags; npu-emulate (simulate) takes none.
+// npu-compute (onboard) takes `--section` flags; npusim (simulate) takes none.
 // Re-seed the commandLine when the collection type flips so metric flags match.
 watch(() => config.collectionType, () => {
   if (!syncingMetrics && !seeding) {
@@ -299,7 +315,7 @@ onMounted(async () => {
       </div>
 
       <div class="dc-content">
-        <!-- Collection type: 上板 (npu-compute) / 仿真 (npu-emulate) -->
+        <!-- Collection type: 上板 (npu-compute) / 仿真 (npusim) -->
         <div class="dc-collection-type">
           <span class="dc-label">{{ t('web.dataCollection.collectionType') }}</span>
           <a-radio-group
@@ -396,8 +412,8 @@ onMounted(async () => {
             </div>
           </a-collapse-panel>
 
-          <!-- Metrics panel: npu-compute (onboard) only — npu-emulate collect
-               currently takes no metric/section options. -->
+          <!-- Metrics panel: npu-compute (onboard) only — npusim record
+               takes no metric/section options. -->
           <a-collapse-panel
             v-if="config.collectionType === 'onboard'"
             key="metrics"
@@ -430,12 +446,7 @@ onMounted(async () => {
               size="small"
               :row-key="(row) => row.key"
               :custom-row="(row) => ({ onClick: () => onSetRowClick(row.key) })"
-              :row-selection="{
-                type: 'radio',
-                selectedRowKeys: [selectedSetKey],
-                onChange: (keys) => applySet(String(keys[0])),
-                getCheckboxProps: (row) => ({ disabled: DATA_COLLECTION_UNSUPPORTED_SETS.has(row.key) }),
-              }"
+              :row-selection="setRowSelection"
             />
 
             <!-- Section mode: multi-select -->
@@ -447,12 +458,7 @@ onMounted(async () => {
               :pagination="false"
               size="small"
               :row-key="(row) => row.key"
-              :row-selection="{
-                type: 'checkbox',
-                selectedRowKeys: selectedSectionKeys,
-                onChange: (keys) => setSections(keys.map(String)),
-                getCheckboxProps: (row) => ({ disabled: DATA_COLLECTION_UNSUPPORTED_SECTIONS.has(row.key) }),
-              }"
+              :row-selection="sectionRowSelection"
             />
           </a-collapse-panel>
         </a-collapse>
