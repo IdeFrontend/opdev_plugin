@@ -21,6 +21,8 @@ docs
 
 | 文档 | 面向对象 | 内容介绍 |
 |---|---|---|
+| [NPUSim 性能分析报告指南（已交付功能，英文版）](./npusim-profiling-report-guide.md) | 使用本插件查看 `.npu-rep` 报告的开发者。 | 已交付功能、报告数据表和界面截图的英文版。 |
+| [NPUSim 性能分析报告指南（已交付功能）](./npusim-profiling-report-guide-zh.md) | 使用本插件查看 `.npu-rep` 报告的开发者。 | 介绍当前已交付的性能分析功能、报告数据表和界面截图。 |
 | [使用操作文档](./user_guide.md) | 使用本插件进行Ascend C算子开发的开发者。 | 介绍插件的环境准备，以及算子工程创建、代码开发、编译部署与运行、算子调试、异常检测、性能分析的完整使用流程。 |
 | [设计文档索引](./design-docs/README.md) | 插件维护者与代码贡献者。 | 插件设计与实现规范索引，覆盖环境规格、编译运行调试集成、异常检测、性能分析、算子工程生成等模块。 |
 | [Matmul算子流水优化最佳实践](./matmul_tensor_api_pipeline_opt.md) | 使用本插件进行Ascend C算子开发并进行性能调优的开发者。 | 以Matmul算子为例，介绍基于npu-compute性能数据（PipeUtilization、PipeTrace、Memory）定位流水瓶颈的方法，以及通过多基本块搬运与Double Buffer完成算子流水优化的完整过程。 |
