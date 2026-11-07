@@ -3,7 +3,7 @@
   "displayName": "Ascend C Toolkits",
   "description": "Operator development, debugging, and performance analysis all-in-one platform for Ascend C language.",
   "publisher": "cann-pub",
-  "version": "1.5.6",
+  "version": "1.5.7",
   "engines": {
     "node": ">=16.0.0",
     "vscode": "^1.80.0"
