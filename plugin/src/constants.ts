@@ -93,6 +93,13 @@ export const NPU_REP_EDITOR_VIEW_TYPE = 'opdevtoolsNpuRepViewer';
 // cannbot (CANNWork) plugin command: invokes its agent with the given prompt text, resolves to { sessionId }.
 export const CANN_ASSIST_INVOKE_AGENT = 'cannwork.invokeAgent';
 
+// cannbot (CANNWork) plugin commands: query one session's status / stop one session / set the chat input text.
+export const CANN_ASSIST_GET_SESSION_STATUS = 'cannwork.getSessionStatus';
+
+export const CANN_ASSIST_STOP_SESSION = 'cannwork.stopSession';
+
+export const CANN_ASSIST_SET_INPUT_TEXT = 'cannwork.setInputText';
+
 // Folder right-click menu commands
 export const COMMAND_MARK_AS_OPERATOR_PROJECT = `${COMMAND_PREFIX}.markAsOperatorProject`;
 
