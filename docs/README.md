@@ -34,7 +34,7 @@ docs
 
 - 工具链文档
   - [mssanitizer使用文档](https://gitcode.com/Ascend/mssanitizer/blob/master/docs/zh/user_guide/mssanitizer_user_guide.md)
-  - [npu-check用户手册](https://gitcode.com/cann/asc-tools/blob/master/docs/zh/06_npu_compute.md)
+  - [npu-check用户手册](https://gitcode.com/cann/asc-tools/blob/master/docs/zh/02_npu_check.md)
   - [npu-compute使用文档](https://gitcode.com/cann/asc-tools/blob/master/docs/zh/06_npu_compute.md)
   - [msopprof使用文档](https://gitcode.com/Ascend/msopprof/blob/master/docs/zh/user_guide/msopprof_user_guide.md)
 - 相关仓库

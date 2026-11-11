@@ -168,7 +168,7 @@ msSanitizer用于检测算子的潜在问题（内存、竞争、未初始化、
 
 适用环境：Ascend950PR&950DT系列产品。
 
-工具文档：[npu-check用户手册](https://gitcode.com/cann/asc-tools/blob/master/docs/zh/06_npu_compute.md)。
+工具文档：[npu-check用户手册](https://gitcode.com/cann/asc-tools/blob/master/docs/zh/02_npu_check.md)。
 
 在Ascend950PR&950DT系列产品环境中，可以使用npu-check工具检测算子的潜在问题（内存、同步）。
 
