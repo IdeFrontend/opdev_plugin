@@ -16,10 +16,21 @@ const FONT_WOFF_FILE = `${FONT_NAME}.woff`;
 const FONT_PREVIEW_FILE = `${FONT_NAME}-preview.html`;
 const FONT_CSS_FILE = `${FONT_NAME}.css`;
 
+const PREVIEW_HTML_HEADER = `<!--
+  Copyright (c) 2025 Huawei Technologies Co., Ltd.
+  This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+  CANN Open Software License Agreement Version 2.0 (the "License").
+  Please refer to the License for details. You may not use this file except in compliance with the License.
+  THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+  INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+  See LICENSE in the root of the software repository for the full text of the License.
+-->
+`;
+
 function buildPreviewHtml(icons) {
   const serializedIcons = JSON.stringify(icons);
 
-  return `<!doctype html>
+  return `${PREVIEW_HTML_HEADER}<!doctype html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -198,10 +209,6 @@ async function main() {
     await copyFile(src, path.join(tempSourceDir, fileName));
   }
 
-  await rm(FONT_OUTPUT_DIR, {
-    recursive: true,
-    force: true,
-  });
   await mkdir(FONT_OUTPUT_DIR, { recursive: true });
 
   const escapedSrc = `"${tempSourceDir.replaceAll('"', '\\"')}"`;
@@ -219,22 +226,27 @@ async function main() {
 
   await writeFile(path.join(FONT_OUTPUT_DIR, FONT_PREVIEW_FILE), buildPreviewHtml(icons), 'utf8');
 
-  const generatedFiles = await readdir(FONT_OUTPUT_DIR, { withFileTypes: true });
+  const keepFiles = new Set([FONT_WOFF_FILE, FONT_PREVIEW_FILE]);
+  const componentDirs = new Set(['react', 'vue']);
+  const generatedEntries = await readdir(FONT_OUTPUT_DIR, { withFileTypes: true });
 
-  for (const entry of generatedFiles) {
-    const target = path.join(FONT_OUTPUT_DIR, entry.name);
+  for (const entry of generatedEntries) {
+    const isGeneratedFile = entry.isFile()
+      && entry.name.startsWith(`${FONT_NAME}.`)
+      && !keepFiles.has(entry.name);
+    const isGeneratedDir = entry.isDirectory()
+      && componentDirs.has(entry.name.toLowerCase());
 
-    if (entry.isDirectory()) {
-      await rm(target, {
-        recursive: true,
-        force: true,
-      });
+    if (!isGeneratedFile && !isGeneratedDir) {
       continue;
     }
 
-    if (entry.name !== FONT_WOFF_FILE && entry.name !== FONT_PREVIEW_FILE) {
-      await rm(target, { force: true });
-    }
+    const target = path.join(FONT_OUTPUT_DIR, entry.name);
+
+    await rm(target, {
+      recursive: true,
+      force: true,
+    });
   }
 
   await access(path.join(FONT_OUTPUT_DIR, FONT_WOFF_FILE), fsConstants.F_OK);
