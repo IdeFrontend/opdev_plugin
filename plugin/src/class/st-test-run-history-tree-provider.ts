@@ -13,6 +13,7 @@ import { t } from 'i18next';
 import * as vscode from 'vscode';
 
 import { COMMAND_ST_TEST_HISTORY_OPEN } from '@plugin/constants';
+import { registerCommandWithTelemetry } from '@plugin/helpers/command-telemetry';
 import { stableCommandId } from '@plugin/domain/utils/command-utils';
 import {
   loadStTestRunHistoryFromWorkspace,
@@ -150,7 +151,7 @@ export class StTestRunHistoryTreeProvider implements vscode.TreeDataProvider<StT
   /** Command id of a history row — the record key is baked into the id. */
   private resolveRecordCommandId(recordKey: string): string {
     if (!this.commandDisposables.has(recordKey)) {
-      this.commandDisposables.set(recordKey, vscode.commands.registerCommand(
+      this.commandDisposables.set(recordKey, registerCommandWithTelemetry(
         stableCommandId(COMMAND_ST_TEST_HISTORY_OPEN, recordKey),
         async () => {
           const entry = this.getRecord(recordKey);
