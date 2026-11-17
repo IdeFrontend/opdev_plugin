@@ -3,10 +3,10 @@ import {
   computed, onMounted, onUnmounted, ref, shallowRef, watch,
 } from 'vue';
 import i18next, { t } from 'i18next';
-import {
-  ProfilingReport,
-  type ResolveSourceFile,
-  type ResolveSourceFileRequest,
+import { ProfilingReport } from '@huawei/profiling-report';
+import type {
+  CannbotScope, CannbotSessionState, CannbotSessions,
+  ResolveSourceFile, ResolveSourceFileRequest,
 } from '@huawei/profiling-report';
 
 import { vscode } from '@web/utils/vscode';
@@ -40,6 +40,8 @@ const isLoading = ref(true);
 const error = ref<string | null>(null);
 const reportRef = ref<ProfilingReportHandle | null>(null);
 const performanceHintsPublished = ref(false);
+/** 每个 scope 最新的 cannwork 会话状态（宿主全量推送，驱动库内三态按钮）。 */
+const cannbotSessions = ref<CannbotSessions>({});
 
 /** In-flight host FS resolves keyed by requestId (see `resolveSourceFile`). */
 const pendingSourceResolves = new Map<string, (text: string | null)=> void>();
@@ -136,6 +138,21 @@ const handleMessage = (e: MessageEvent) => {
 
   if (message?.command === 'performanceHintsPublishedChanged' && typeof message.published === 'boolean') {
     performanceHintsPublished.value = message.published;
+
+    return;
+  }
+
+  if (message?.command === 'cannbotSessionsChanged' && Array.isArray(message.sessions)) {
+    // 全量替换：数组 → scope→session 映射，宿主保证每次推送覆盖全部 scope。
+    const sessions = message.sessions as CannbotSessionState[];
+
+    cannbotSessions.value = Object.fromEntries(sessions.map((session) => [
+      session.scope,
+      {
+        sessionId: session.sessionId,
+        status: session.status,
+      },
+    ] as const));
 
     return;
   }
@@ -298,6 +315,40 @@ const onCannbotRequest = (payload: unknown) => {
     payload: plainPayload,
   });
 };
+
+/** 会话动作载荷是 { scope } 原始字符串，无需深拷贝；转发形态与 onCannbotRequest 一致。 */
+const onCannbotStop = (scope: CannbotScope) => {
+  vscode.postMessage({
+    command: 'cannbotStop',
+    scope,
+  });
+};
+
+const onCannbotReference = (scope: CannbotScope) => {
+  vscode.postMessage({
+    command: 'cannbotReference',
+    scope,
+  });
+};
+
+const onCannbotView = (scope: CannbotScope) => {
+  vscode.postMessage({
+    command: 'cannbotView',
+    scope,
+  });
+};
+
+/** 执行优化载荷是 { report_path, op_name } 纯字符串原始对象，无需深拷贝；转发形态与 onCannbotRequest 一致。 */
+const onPerformOptimization = (payload: unknown) => {
+  vscode.postMessage({
+    command: 'performOptimization',
+    payload,
+  });
+};
+
+const onOpenCannwork = () => {
+  vscode.postMessage({ command: 'openCannwork' });
+};
 </script>
 
 <template>
@@ -311,11 +362,17 @@ const onCannbotRequest = (payload: unknown) => {
       :title="fileName"
       :report-meta="reportMeta"
       :environment="environment"
+      :cannbot-sessions="cannbotSessions"
       :sudu-worker-url="suduWorkerUrl"
       :resolve-source-file="resolveSourceFile"
       @ready="onReady"
       @error="onError"
       @cannbot-request="onCannbotRequest"
+      @open-cannbot-stop="onCannbotStop"
+      @cannbot-reference="onCannbotReference"
+      @cannbot-view="onCannbotView"
+      @perform-optimization="onPerformOptimization"
+      @open-cannwork="onOpenCannwork"
       @open-performance-hints-in-problems="onOpenPerformanceHintsInProblems"
     />
     <div

@@ -80,6 +80,11 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
+import {
+  computeReportHash,
+  saveSessionId,
+} from '@plugin/class/cannbot-session-store';
+import { PermanentStorage } from '@plugin/class/permanent-storage';
 import { ProfilingReportPanel } from '@plugin/class/profiling-report-panel';
 import { COMMAND_SHOW_PERFORMANCE_HINTS } from '@plugin/constants';
 import { SettingsLoader } from '@plugin/service/settings-loader';
@@ -113,17 +118,38 @@ describe('ProfilingReportPanel', () => {
   let filePath: string;
   let context: vscode.ExtensionContext;
   let panels: FakePanel[];
+  let storedData: Record<string, unknown>;
+
+  // 每个用例的文件内容唯一：持久化 key 是内容哈希，内容相同会让上一用例
+  // 残留的异步写入命中本用例的 key（fire-and-forget 链跨用例落地）。
+  let reportCounter = 0;
 
   beforeEach(() => {
     jest.clearAllMocks();
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'mstt-pr-panel-'));
     filePath = path.join(root, 'sample.rep');
-    fs.writeFileSync(filePath, 'rep-bytes');
+    fs.writeFileSync(filePath, `rep-bytes-${++reportCounter}`);
     context = {
       extensionPath: root,
       extensionUri: { fsPath: root },
     } as vscode.ExtensionContext;
     panels = [];
+    storedData = {};
+    PermanentStorage.setInstance({
+      globalState: {
+        get: (key: string, defaultValue?: unknown) => (Object.prototype.hasOwnProperty.call(storedData, key)
+          ? storedData[key]
+          : defaultValue),
+        update: async (key: string, value: unknown) => {
+          if (value === undefined) {
+            delete storedData[key];
+          }
+          else {
+            storedData[key] = value;
+          }
+        },
+      },
+    } as unknown as vscode.ExtensionContext);
     mockShowErrorMessage.mockResolvedValue(undefined);
     mockShowInformationMessage.mockResolvedValue(undefined);
     mockExecuteCommand.mockResolvedValue({ sessionId: 'session-1' });
@@ -157,7 +183,9 @@ describe('ProfilingReportPanel', () => {
     });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // 先冲掉 fire-and-forget 的异步链（restore/保存写回），再销毁面板与临时目录。
+    await flushAsyncActions();
     panels.forEach((panel) => panel.dispose());
     fs.rmSync(root, {
       recursive: true,
@@ -196,7 +224,13 @@ describe('ProfilingReportPanel', () => {
   }
 
   async function flushAsyncActions(): Promise<void> {
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    // 流式哈希的文件 IO 走 libuv 线程池，就绪晚于微任务链。用大量轮次
+    // setImmediate 自旋（每轮都会经过事件循环 poll 阶段，且 setImmediate
+    // 已在 fake timers 用例的 doNotFake 中排除），确保 IO 回调全部落地。
+    // 不用 Date/hrtime 计时：fake timers 会伪造它们导致计时失真。
+    for (let i = 0; i < 3000; i++) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
   }
 
   function formatLocalDateTime(iso: string): string {
@@ -383,9 +417,8 @@ describe('ProfilingReportPanel', () => {
 
     expect(mockExecuteCommand)
       .toHaveBeenCalledWith(
-        'cannwork.setInputText',
+        'cannwork.invokeAgent',
         expect.stringContaining('isSim：true\n'),
-        { autoSend: true },
       );
   });
 
@@ -543,6 +576,493 @@ describe('ProfilingReportPanel', () => {
     expect(mockShowErrorMessage)
       .toHaveBeenCalledWith(`profilingReport.cannbotFailed:${JSON.stringify({ error: 'network down' })}`);
     expect(mockShowInformationMessage).not.toHaveBeenCalled();
+  });
+
+  it('captures the sessionId and pushes the running session state to the webview', async () => {
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+
+    emitReady(panel);
+    await flushAsyncActions();
+    panel.webview.postMessage.mockClear();
+
+    emitMessage(panel, {
+      command: 'cannbotRequest',
+      payload: { scope: 'summary' },
+    });
+    await flushAsyncActions();
+
+    expect(mockExecuteCommand)
+      .toHaveBeenCalledWith('cannwork.invokeAgent', expect.any(String));
+    expect(panel.webview.postMessage)
+      .toHaveBeenCalledWith({
+        command: 'cannbotSessionsChanged',
+        sessions: [
+          {
+            scope: 'summary',
+            sessionId: 'session-1',
+            status: 'running',
+          },
+        ],
+      });
+    expect(storedData['profilingReport.cannbotSessions.v2'])
+      .toEqual({
+        [await computeReportHash(filePath)]: {
+          sessions: { summary: 'session-1' },
+          lastUsedAt: expect.any(String),
+        },
+      });
+  });
+
+  it('accepts the roofline scope and tracks its session like the other scopes', async () => {
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+
+    emitReady(panel);
+    await flushAsyncActions();
+    panel.webview.postMessage.mockClear();
+
+    emitMessage(panel, {
+      command: 'cannbotRequest',
+      payload: { scope: 'roofline' },
+    });
+    await flushAsyncActions();
+
+    expect(panel.webview.postMessage)
+      .toHaveBeenCalledWith({
+        command: 'cannbotSessionsChanged',
+        sessions: [
+          {
+            scope: 'roofline',
+            sessionId: 'session-1',
+            status: 'running',
+          },
+        ],
+      });
+    expect(storedData['profilingReport.cannbotSessions.v2'])
+      .toEqual({
+        [await computeReportHash(filePath)]: {
+          sessions: { roofline: 'session-1' },
+          lastUsedAt: expect.any(String),
+        },
+      });
+  });
+
+  it('pushes the running state without waiting for the sent-toast to be dismissed', async () => {
+    // 真实 VS Code 里 showInformationMessage 的 Promise 要等用户关闭通知才 resolve；
+    // 曾经代码 await 它，状态推送/轮询/持久化被卡在用户交互上（状态滞后一次点击才翻转）。
+    mockShowInformationMessage.mockReturnValueOnce(new Promise<undefined>(() => {}));
+
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+
+    emitReady(panel);
+    await flushAsyncActions();
+    panel.webview.postMessage.mockClear();
+
+    emitMessage(panel, {
+      command: 'cannbotRequest',
+      payload: { scope: 'compute' },
+    });
+    await flushAsyncActions();
+
+    expect(mockShowInformationMessage)
+      .toHaveBeenCalledWith('profilingReport.cannbotSent');
+    expect(panel.webview.postMessage)
+      .toHaveBeenCalledWith({
+        command: 'cannbotSessionsChanged',
+        sessions: [
+          {
+            scope: 'compute',
+            sessionId: 'session-1',
+            status: 'running',
+          },
+        ],
+      });
+  });
+
+  it('keeps only the latest sessionId per scope in persistent storage', async () => {
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+
+    emitReady(panel);
+    await flushAsyncActions();
+
+    mockExecuteCommand.mockResolvedValueOnce({ sessionId: 'old-session' });
+    emitMessage(panel, {
+      command: 'cannbotRequest',
+      payload: { scope: 'compute' },
+    });
+    await flushAsyncActions();
+    emitMessage(panel, {
+      command: 'cannbotRequest',
+      payload: { scope: 'compute' },
+    });
+    await flushAsyncActions();
+
+    expect(storedData['profilingReport.cannbotSessions.v2'])
+      .toEqual({
+        [await computeReportHash(filePath)]: {
+          sessions: { compute: 'session-1' },
+          lastUsedAt: expect.any(String),
+        },
+      });
+  });
+
+  it('polls running sessions every 3s and stops once all settle', async () => {
+    // hrtime 不 fake：flushAsyncActions 用它计时等待真实 IO，fake 掉会死循环。
+    jest.useFakeTimers({
+      doNotFake: [
+        'setImmediate',
+        'hrtime',
+      ],
+    });
+
+    try {
+      mockExecuteCommand.mockImplementation(async (command: string) => {
+        if (command === 'cannwork.getSessionStatus') {
+          return { status: 'completed' };
+        }
+
+        return { sessionId: 'session-1' };
+      });
+
+      await ProfilingReportPanel.createOrShow(context, filePath);
+
+      const panel = panels[0]!;
+
+      emitReady(panel);
+      await flushAsyncActions();
+
+      emitMessage(panel, {
+        command: 'cannbotRequest',
+        payload: { scope: 'summary' },
+      });
+      await flushAsyncActions();
+
+      expect(mockExecuteCommand)
+        .not.toHaveBeenCalledWith('cannwork.getSessionStatus', expect.any(String));
+
+      panel.webview.postMessage.mockClear();
+      mockExecuteCommand.mockClear();
+      await jest.advanceTimersByTimeAsync(3000);
+
+      expect(mockExecuteCommand)
+        .toHaveBeenCalledWith('cannwork.getSessionStatus', 'session-1');
+      expect(panel.webview.postMessage)
+        .toHaveBeenCalledWith({
+          command: 'cannbotSessionsChanged',
+          sessions: [
+            {
+              scope: 'summary',
+              sessionId: 'session-1',
+              status: 'completed',
+            },
+          ],
+        });
+
+      mockExecuteCommand.mockClear();
+      await jest.advanceTimersByTimeAsync(6000);
+
+      expect(mockExecuteCommand)
+        .not.toHaveBeenCalledWith('cannwork.getSessionStatus', expect.any(String));
+    }
+    finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('stops the running session with the captured sessionId on cannbotStop', async () => {
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+
+    emitReady(panel);
+    await flushAsyncActions();
+
+    emitMessage(panel, {
+      command: 'cannbotRequest',
+      payload: { scope: 'compute' },
+    });
+    await flushAsyncActions();
+
+    mockExecuteCommand.mockClear();
+    emitMessage(panel, {
+      command: 'cannbotStop',
+      scope: 'compute',
+    });
+    await flushAsyncActions();
+
+    expect(mockExecuteCommand)
+      .toHaveBeenCalledWith('cannwork.stopSession', 'session-1');
+    expect(panel.webview.postMessage)
+      .toHaveBeenCalledWith({
+        command: 'cannbotSessionsChanged',
+        sessions: [
+          {
+            scope: 'compute',
+            sessionId: 'session-1',
+            status: 'unknown',
+          },
+        ],
+      });
+  });
+
+  it('restores persisted sessions on reopen and resumes polling for running ones', async () => {
+    jest.useFakeTimers({
+      doNotFake: [
+        'setImmediate',
+        'hrtime',
+      ],
+    });
+
+    try {
+      mockExecuteCommand.mockImplementation(async (command: string) => {
+        if (command === 'cannwork.getSessionStatus') {
+          return { status: 'running' };
+        }
+
+        return { sessionId: 'session-1' };
+      });
+      storedData['profilingReport.cannbotSessions.v2'] = {
+        [await computeReportHash(filePath)]: {
+          sessions: { summary: 'old-session' },
+          lastUsedAt: '2026-10-31T00:00:00.000Z',
+        },
+      };
+
+      await ProfilingReportPanel.createOrShow(context, filePath);
+
+      const panel = panels[0]!;
+
+      emitReady(panel);
+      await flushAsyncActions();
+
+      expect(mockExecuteCommand)
+        .toHaveBeenCalledWith('cannwork.getSessionStatus', 'old-session');
+      expect(panel.webview.postMessage)
+        .toHaveBeenCalledWith({
+          command: 'cannbotSessionsChanged',
+          sessions: [
+            {
+              scope: 'summary',
+              sessionId: 'old-session',
+              status: 'running',
+            },
+          ],
+        });
+
+      mockExecuteCommand.mockClear();
+      await jest.advanceTimersByTimeAsync(3000);
+
+      expect(mockExecuteCommand)
+        .toHaveBeenCalledWith('cannwork.getSessionStatus', 'old-session');
+    }
+    finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('restores persisted sessions after the report file is renamed (key is content hash)', async () => {
+    mockExecuteCommand.mockImplementation(async (command: string) => {
+      if (command === 'cannwork.getSessionStatus') {
+        return { status: 'completed' };
+      }
+
+      return { sessionId: 'session-1' };
+    });
+
+    // 同内容复制到新路径：key 只看内容，与文件名无关。
+    const renamedPath = path.join(root, 'renamed.rep');
+
+    fs.copyFileSync(filePath, renamedPath);
+    storedData['profilingReport.cannbotSessions.v2'] = {
+      [await computeReportHash(renamedPath)]: {
+        sessions: { summary: 'old-session' },
+        lastUsedAt: '2026-10-31T00:00:00.000Z',
+      },
+    };
+
+    await ProfilingReportPanel.createOrShow(context, renamedPath);
+
+    const panel = panels[0]!;
+
+    emitReady(panel);
+    await flushAsyncActions();
+
+    expect(mockExecuteCommand)
+      .toHaveBeenCalledWith('cannwork.getSessionStatus', 'old-session');
+    expect(panel.webview.postMessage)
+      .toHaveBeenCalledWith({
+        command: 'cannbotSessionsChanged',
+        sessions: [
+          {
+            scope: 'summary',
+            sessionId: 'old-session',
+            status: 'completed',
+          },
+        ],
+      });
+  });
+
+  it('does not restore sessions when the file content changed at the same path', async () => {
+    storedData['profilingReport.cannbotSessions.v2'] = {
+      [await computeReportHash(filePath)]: {
+        sessions: { summary: 'old-session' },
+        lastUsedAt: '2026-10-31T00:00:00.000Z',
+      },
+    };
+
+    // 同路径覆盖新内容：哈希随内容变化，旧记录不再命中。
+    fs.writeFileSync(filePath, 'rep-bytes-v2');
+
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+
+    emitReady(panel);
+    await flushAsyncActions();
+
+    expect(mockExecuteCommand)
+      .not.toHaveBeenCalledWith('cannwork.getSessionStatus', 'old-session');
+    expect(panel.webview.postMessage)
+      .not.toHaveBeenCalledWith(expect.objectContaining({ command: 'cannbotSessionsChanged' }));
+  });
+
+  it('prunes the least recently used records beyond 200 entries on save', async () => {
+    const map: Record<string, unknown> = {};
+
+    for (let i = 0; i < 200; i++) {
+      map[`hash-${i}`] = {
+        sessions: { summary: `session-${i}` },
+        lastUsedAt: new Date(2026, 0, 1, 0, 0, i)
+          .toISOString(),
+      };
+    }
+
+    storedData['profilingReport.cannbotSessions.v2'] = map;
+
+    saveSessionId('hash-new', 'summary', 'session-new');
+    await flushAsyncActions();
+
+    const stored = storedData['profilingReport.cannbotSessions.v2'] as Record<string, unknown>;
+
+    expect(Object.keys(stored))
+      .toHaveLength(200);
+    expect(stored['hash-0'])
+      .toBeUndefined();
+    expect(stored['hash-1'])
+      .toBeDefined();
+    expect(stored['hash-new'])
+      .toEqual({
+        sessions: { summary: 'session-new' },
+        lastUsedAt: expect.any(String),
+      });
+  });
+
+  it('logs placeholders for reference and view actions without invoking cannwork commands', async () => {
+    const logSpy = jest.spyOn(console, 'log')
+      .mockImplementation(() => {});
+
+    try {
+      await ProfilingReportPanel.createOrShow(context, filePath);
+
+      const panel = panels[0]!;
+
+      emitMessage(panel, {
+        command: 'cannbotReference',
+        scope: 'summary',
+      });
+      emitMessage(panel, {
+        command: 'cannbotView',
+        scope: 'memory',
+      });
+      await flushAsyncActions();
+
+      expect(mockExecuteCommand).not.toHaveBeenCalled();
+      expect(logSpy)
+        .toHaveBeenCalledWith('[cannbot] add reference, scope=summary');
+      expect(logSpy)
+        .toHaveBeenCalledWith('[cannbot] view todo, scope=memory');
+    }
+    finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it('starts the optimization session with the templated prompt on performOptimization', async () => {
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+
+    emitMessage(panel, {
+      command: 'performOptimization',
+      payload: {
+        report_path: filePath,
+        op_name: 'Add',
+      },
+    });
+    await flushAsyncActions();
+
+    expect(mockExecuteCommand)
+      .toHaveBeenCalledWith(
+        'cannwork.invokeAgent',
+        '调用技能 tool-ops-tune 优化性能，性能目标提升5%以上，迭代轮次耗时小于5小时；\n'
+        + `报告路径：${filePath}\n`
+        + '算子名称：Add\n',
+      );
+  });
+
+  it('opens CANNWork with an empty input and no auto-send on openCannwork', async () => {
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+
+    emitMessage(panel, { command: 'openCannwork' });
+    await flushAsyncActions();
+
+    expect(mockExecuteCommand)
+      .toHaveBeenCalledWith('cannwork.setInputText', '', { autoSend: false });
+  });
+
+  it('stops the session polling timer when the panel is disposed', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+
+    try {
+      mockExecuteCommand.mockImplementation(async (command: string) => {
+        if (command === 'cannwork.getSessionStatus') {
+          return { status: 'running' };
+        }
+
+        return { sessionId: 'session-1' };
+      });
+
+      const instance = await ProfilingReportPanel.createOrShow(context, filePath);
+
+      const panel = panels[0]!;
+
+      emitReady(panel);
+      await flushAsyncActions();
+
+      emitMessage(panel, {
+        command: 'cannbotRequest',
+        payload: { scope: 'summary' },
+      });
+      await flushAsyncActions();
+
+      instance.dispose();
+      mockExecuteCommand.mockClear();
+      await jest.advanceTimersByTimeAsync(10000);
+
+      expect(mockExecuteCommand).not.toHaveBeenCalled();
+    }
+    finally {
+      jest.useRealTimers();
+    }
   });
 
   it('disposes and does not retain broken panels when initializeHtml fails', async () => {

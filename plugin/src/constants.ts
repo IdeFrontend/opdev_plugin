@@ -44,7 +44,7 @@ export const COMMAND_ON_BOARD_OPTIONS = `${COMMAND_PREFIX}.onBoardOptions`;
 
 export const COMMAND_SANITIZER_OPTIONS = `${COMMAND_PREFIX}.sanitizerOptions`;
 
-// A5 new-tool (npu-compute / npusim) data-collection config dialog.
+// A5 new-tool (npu-compute / npu-emulate) data-collection config dialog.
 export const COMMAND_DATA_COLLECTION_CONFIG = `${COMMAND_PREFIX}.dataCollectionConfig`;
 
 export const COMMAND_IMPORT_DUMP_TENSOR_BIN_FILE = `${COMMAND_PREFIX}.importDumpTensorBinFile`;
@@ -74,7 +74,7 @@ export const VIEW_OPTIONS_ON_BOARD = 'options-on-board';
 
 export const VIEW_OPTIONS_SANITIZER = 'options-sanitizer';
 
-// A5 new-tool (npu-compute / npusim) data-collection config dialog panel.
+// A5 new-tool (npu-compute / npu-emulate) data-collection config dialog panel.
 export const VIEW_DATA_COLLECTION_CONFIG = 'data-collection-config';
 
 export const VIEW_OPTIONS_ST_TEST = 'options-st-test';
@@ -92,6 +92,13 @@ export const NPU_REP_EDITOR_VIEW_TYPE = 'opdevtoolsNpuRepViewer';
 
 // cannbot (CANNWork) plugin command: invokes its agent with the given prompt text, resolves to { sessionId }.
 export const CANN_ASSIST_INVOKE_AGENT = 'cannwork.invokeAgent';
+
+// cannbot (CANNWork) plugin commands: query one session's status / stop one session / set the chat input text.
+export const CANN_ASSIST_GET_SESSION_STATUS = 'cannwork.getSessionStatus';
+
+export const CANN_ASSIST_STOP_SESSION = 'cannwork.stopSession';
+
+export const CANN_ASSIST_SET_INPUT_TEXT = 'cannwork.setInputText';
 
 // Folder right-click menu commands
 export const COMMAND_MARK_AS_OPERATOR_PROJECT = `${COMMAND_PREFIX}.markAsOperatorProject`;

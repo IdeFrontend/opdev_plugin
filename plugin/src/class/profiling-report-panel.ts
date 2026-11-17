@@ -12,10 +12,23 @@ import * as path from 'path';
 import { t } from 'i18next';
 import * as vscode from 'vscode';
 
+import {
+  computeReportHash,
+  isCannbotScope,
+  isCannbotSessionStatus,
+  loadReportSessions,
+  saveSessionId,
+} from '@plugin/class/cannbot-session-store';
+import type {
+  CannbotScope, CannbotSessionStatus,
+} from '@plugin/class/cannbot-session-store';
 import { HtmlTransformer } from '@plugin/class/html-transformer';
 import { CANNWORK_EXTENSION_ID } from '@plugin/helpers/cannwork-extension-support';
 import {
+  CANN_ASSIST_GET_SESSION_STATUS,
   CANN_ASSIST_INVOKE_AGENT,
+  CANN_ASSIST_SET_INPUT_TEXT,
+  CANN_ASSIST_STOP_SESSION,
   COMMAND_SHOW_PERFORMANCE_HINTS,
   PROFILING_REPORT_PANEL_TYPE,
   VIEW_PROFILING_REPORT,
@@ -37,6 +50,12 @@ function normalizeContentLanguage(language: string): 'en' | 'zh-cn' {
 
 /** cannbot 转发模板首行的内置提示词：默认调用 tool-perf-analysis 技能分析报告。 */
 const CANNBOT_BUILD_IN_PROMPT = '调用技能 tool-perf-analysis 分析下方报告，按其流程与固定框架输出。';
+
+/** 执行优化模板首行的内置提示词：默认调用 tool-ops-tune 技能优化性能。 */
+const CANNBOT_OPTIMIZE_PROMPT = '调用技能 tool-ops-tune 优化性能，性能目标提升5%以上，迭代轮次耗时小于5小时；';
+
+/** 会话状态轮询间隔：仅当存在 running 态 scope 时启动，全部结束自停。 */
+const CANNBOT_POLL_INTERVAL_MS = 3000;
 
 function toText(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -64,6 +83,19 @@ function formatCollectedAt(value: unknown): string {
 
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
     + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+/** 内存态会话条目：宿主是会话状态的唯一来源，webview 只消费推送结果。 */
+interface CannbotSessionEntry {
+  sessionId: string;
+  status: CannbotSessionStatus;
+}
+
+/** `cannbotSessionsChanged` 消息载荷元素：一次性全量覆盖所有 scope。 */
+interface CannbotSessionPush {
+  scope: CannbotScope;
+  sessionId: string;
+  status: CannbotSessionStatus;
 }
 
 /**
@@ -112,6 +144,18 @@ export class ProfilingReportPanel {
    */
   private selectedOperatorId: string | undefined;
 
+  /** 每个 scope 最新的 cannwork 会话（内存态；宿主是会话状态的唯一来源）。 */
+  private cannbotSessions: Partial<Record<CannbotScope, CannbotSessionEntry>> = {};
+
+  /** 当前报告内容的 SHA-256（持久化映射的 key）；报告加载时计算，读不到文件时为 undefined。 */
+  private reportHash: string | undefined;
+
+  /** 会话状态轮询定时器；仅存在 running 态 scope 时启动，全部结束自停。 */
+  private cannbotPollTimer: ReturnType<typeof setInterval> | undefined;
+
+  /** webview 未就绪时缓存的会话状态推送（ready 后补发一次）。 */
+  private pendingCannbotSessions: CannbotSessionPush[] | undefined;
+
   private hooks: ProfilingReportPanelHooks | undefined;
 
   private constructor(
@@ -149,6 +193,16 @@ export class ProfilingReportPanel {
           });
         }
 
+        if (this.pendingCannbotSessions !== undefined) {
+          const sessions = this.pendingCannbotSessions;
+
+          this.pendingCannbotSessions = undefined;
+          void this.panel.webview.postMessage({
+            command: 'cannbotSessionsChanged',
+            sessions,
+          });
+        }
+
         return;
       }
 
@@ -158,6 +212,26 @@ export class ProfilingReportPanel {
         && (message as { command?: unknown }).command === 'cannbotRequest'
       ) {
         void this.handleCannbotRequest((message as { payload?: unknown }).payload);
+      }
+
+      if (command === 'cannbotStop') {
+        void this.handleCannbotStop((message as { scope?: unknown }).scope);
+      }
+
+      if (command === 'cannbotReference') {
+        this.handleCannbotReference((message as { scope?: unknown }).scope);
+      }
+
+      if (command === 'cannbotView') {
+        this.handleCannbotView((message as { scope?: unknown }).scope);
+      }
+
+      if (command === 'performOptimization') {
+        void this.handlePerformOptimization((message as { payload?: unknown }).payload);
+      }
+
+      if (command === 'openCannwork') {
+        void this.handleOpenCannwork();
       }
 
       if (command === 'profilingReportOperatorChanged') {
@@ -343,6 +417,11 @@ export class ProfilingReportPanel {
     this.themeMessageDisposable = undefined;
     this.viewStateDisposable = undefined;
     this.panelDisposeDisposable = undefined;
+
+    // 会话允许在后台继续（需求未要求关闭报告即停止分析），只停轮询；
+    // 重开报告时由恢复逻辑对齐真实状态。
+    this.stopCannbotPolling();
+
     this.hooks?.onDispose?.();
     this.panel.dispose();
 
@@ -460,6 +539,9 @@ export class ProfilingReportPanel {
         collectedAt,
         suduWorkerUrl: this.resolveSuduWorkerUrl(),
       });
+
+      // 恢复本报告持久化的会话状态（查询一次真实状态并推送，running 则续跑轮询）。
+      void this.restoreCannbotSessions();
     }
     catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -475,6 +557,8 @@ export class ProfilingReportPanel {
    * agent (resolves to a session id): payload 字段填入多行模板，首行为内置提示词（buildInPrompt）。
    * 调测专用隐藏配置 `op-devtools.profilingReport.cannbotPromptOverride` 有值时，
    * 内置提示词会被替换后再转发。
+   * 成功后接住返回的 sessionId：持久化（每 scope 只留最新）、写内存态、
+   * 推送 webview 并启动轮询——宿主是会话状态的唯一来源。
    */
   private async handleCannbotRequest(payload: unknown): Promise<void> {
     try {
@@ -506,24 +590,304 @@ isSim：${isSim}
 
       // A freshly installed / lazy CANNWork may not be activated yet; without
       // this its commands would not be registered.
-      const cannwork = vscode.extensions.getExtension(CANNWORK_EXTENSION_ID);
+      await this.ensureCannworkActive();
 
-      if (cannwork && !cannwork.isActive) {
-        await cannwork.activate();
+      const result = await vscode.commands
+        .executeCommand<{ sessionId?: string }>(CANN_ASSIST_INVOKE_AGENT, inputText);
+      const sessionId = toText(result?.sessionId);
+
+      const scope = toText(effective.scope);
+
+      if (this.filePath && sessionId && isCannbotScope(scope)) {
+        this.cannbotSessions[scope] = {
+          sessionId,
+          status: 'running',
+        };
+        this.publishCannbotSessions();
+        this.startCannbotPolling();
+        // 持久化按内容哈希存，哈希计算涉及文件 IO，异步进行，不阻塞状态推送与轮询启动。
+        void this.persistCannbotSession(scope, sessionId);
       }
 
-      await vscode.commands.executeCommand<{ sessionId: string }>(CANN_ASSIST_INVOKE_AGENT, inputText);
-      await vscode.window.showInformationMessage(t('profilingReport.cannbotSent'));
+      // "已发送"提示不 await：其 Promise 只在用户关闭通知时才 resolve，阻塞它会把
+      // 状态推送/轮询/持久化全部卡在用户交互上（状态滞后到下一次操作才翻转）。
+      void vscode.window.showInformationMessage(t('profilingReport.cannbotSent'));
     }
     catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
+      await this.reportCannbotError(error, CANN_ASSIST_INVOKE_AGENT);
+    }
+  }
 
-      if (detail.includes(CANN_ASSIST_INVOKE_AGENT) && detail.includes('not found')) {
-        await vscode.window.showErrorMessage(t('profilingReport.cannbotNotInstalled'));
+  /** 确保已安装的 cannwork 处于激活态（其命令在激活后才注册）。 */
+  private async ensureCannworkActive(): Promise<void> {
+    const cannwork = vscode.extensions.getExtension(CANNWORK_EXTENSION_ID);
+
+    if (cannwork && !cannwork.isActive) {
+      await cannwork.activate();
+    }
+  }
+
+  /** 统一错误处理：命令未注册按"未安装 CANNWork"提示，其余透传详情。 */
+  private async reportCannbotError(error: unknown, command: string): Promise<void> {
+    const detail = error instanceof Error ? error.message : String(error);
+
+    if (detail.includes(command) && detail.includes('not found')) {
+      await vscode.window.showErrorMessage(t('profilingReport.cannbotNotInstalled'));
+    }
+    else {
+      await vscode.window.showErrorMessage(t('profilingReport.cannbotFailed', { error: detail }));
+    }
+  }
+
+  /** 全量推送当前会话状态（webview 一次性覆盖全部 scope）；未就绪先缓存，ready 后补发。 */
+  private publishCannbotSessions(): void {
+    const sessions: CannbotSessionPush[] = Object.entries(this.cannbotSessions)
+      .map(([
+        scope,
+        session,
+      ]) => ({
+        scope: scope as CannbotScope,
+        sessionId: session?.sessionId ?? '',
+        status: session?.status ?? 'unknown',
+      }));
+
+    if (sessions.length === 0) {
+      return;
+    }
+
+    if (!this.webviewReady) {
+      this.pendingCannbotSessions = sessions;
+
+      return;
+    }
+
+    void this.panel.webview.postMessage({
+      command: 'cannbotSessionsChanged',
+      sessions,
+    });
+  }
+
+  private hasRunningCannbotSession(): boolean {
+    return Object.values(this.cannbotSessions)
+      .some((session) => session?.status === 'running');
+  }
+
+  /** 查询会话状态：命令未注册/异常/返回非法值一律按 unknown（不弹错误框）。 */
+  private async queryCannbotSessionStatus(sessionId: string): Promise<CannbotSessionStatus> {
+    try {
+      const result = await vscode.commands
+        .executeCommand<{ status?: unknown }>(CANN_ASSIST_GET_SESSION_STATUS, sessionId);
+      const status = toText(result?.status);
+
+      return isCannbotSessionStatus(status) ? status : 'unknown';
+    }
+    catch {
+      return 'unknown';
+    }
+  }
+
+  /** 仅当存在 running 态 scope 时启动轮询；已在跑则不重复启动。 */
+  private startCannbotPolling(): void {
+    if (this.cannbotPollTimer || !this.hasRunningCannbotSession()) {
+      return;
+    }
+
+    this.cannbotPollTimer = setInterval(() => {
+      void this.pollCannbotSessionsOnce();
+    }, CANNBOT_POLL_INTERVAL_MS);
+  }
+
+  private stopCannbotPolling(): void {
+    if (!this.cannbotPollTimer) {
+      return;
+    }
+
+    clearInterval(this.cannbotPollTimer);
+    this.cannbotPollTimer = undefined;
+  }
+
+  /** 一轮轮询：并发查询所有 running scope；状态翻转即推送；全部结束停表。 */
+  private async pollCannbotSessionsOnce(): Promise<void> {
+    const running = Object.entries(this.cannbotSessions)
+      .filter((entry): entry is [CannbotScope, CannbotSessionEntry] => entry[1]?.status === 'running');
+
+    if (running.length === 0) {
+      this.stopCannbotPolling();
+
+      return;
+    }
+
+    await Promise.all(running.map(async ([
+      scope,
+      session,
+    ]) => {
+      const status = await this.queryCannbotSessionStatus(session.sessionId);
+
+      if (status !== 'running') {
+        this.cannbotSessions[scope] = {
+          sessionId: session.sessionId,
+          status,
+        };
       }
-      else {
-        await vscode.window.showErrorMessage(t('profilingReport.cannbotFailed', { error: detail }));
+    }));
+
+    this.publishCannbotSessions();
+
+    if (!this.hasRunningCannbotSession()) {
+      this.stopCannbotPolling();
+    }
+  }
+
+  /**
+   * 报告加载后恢复会话状态：计算内容哈希 → 读持久化映射 → 并发查询一次真实状态 → 推送；
+   * 存在 running 则续跑轮询。无持久化记录时不推送（webview 保持 idle）。
+   * 哈希即 key：报告被移动/改名仍能恢复；内容已变则视为无记录。
+   */
+  private async restoreCannbotSessions(): Promise<void> {
+    if (!this.filePath) {
+      return;
+    }
+
+    this.cannbotSessions = {};
+    this.stopCannbotPolling();
+
+    const reportHash = await computeReportHash(this.filePath);
+
+    this.reportHash = reportHash;
+
+    const stored = reportHash ? loadReportSessions(reportHash) : {};
+    const restored: Partial<Record<CannbotScope, CannbotSessionEntry>> = {};
+
+    await Promise.all(Object.entries(stored)
+      .map(async ([
+        scope,
+        sessionId,
+      ]) => {
+        if (!sessionId || !isCannbotScope(scope)) {
+          return;
+        }
+
+        const status = await this.queryCannbotSessionStatus(sessionId);
+
+        restored[scope] = {
+          sessionId,
+          status,
+        };
+      }));
+
+    if (Object.keys(restored).length === 0) {
+      return;
+    }
+
+    this.cannbotSessions = restored;
+    this.publishCannbotSessions();
+
+    if (this.hasRunningCannbotSession()) {
+      this.startCannbotPolling();
+    }
+  }
+
+  /**
+   * 异步持久化某 scope 最新会话 id（按内容哈希存）。哈希计算涉及文件 IO，
+   * 失败静默跳过：持久化是尽力而为，不影响会话进行与轮询。
+   */
+  private async persistCannbotSession(scope: CannbotScope, sessionId: string): Promise<void> {
+    if (!this.filePath) {
+      return;
+    }
+
+    try {
+      const reportHash = this.reportHash ?? await computeReportHash(this.filePath);
+
+      this.reportHash = reportHash;
+
+      if (reportHash) {
+        saveSessionId(reportHash, scope, sessionId);
       }
+    }
+    catch {
+      // 文件读取失败等场景：跳过本次持久化
+    }
+  }
+
+  /** 点击"正在分析"：停止该 scope 会话 → 立即查一次状态并推送。 */
+  private async handleCannbotStop(scope: unknown): Promise<void> {
+    const key = toText(scope);
+
+    if (!isCannbotScope(key)) {
+      return;
+    }
+
+    const session = this.cannbotSessions[key];
+
+    if (!session) {
+      return;
+    }
+
+    try {
+      await this.ensureCannworkActive();
+      await vscode.commands.executeCommand(CANN_ASSIST_STOP_SESSION, session.sessionId);
+
+      const status = await this.queryCannbotSessionStatus(session.sessionId);
+
+      this.cannbotSessions[key] = {
+        sessionId: session.sessionId,
+        status,
+      };
+      this.publishCannbotSessions();
+
+      if (!this.hasRunningCannbotSession()) {
+        this.stopCannbotPolling();
+      }
+    }
+    catch (error) {
+      await this.reportCannbotError(error, CANN_ASSIST_STOP_SESSION);
+    }
+  }
+
+  /** 引用会话：调用 cannwork 添加引用 api；api 未就绪，先以日志占位。 */
+  private handleCannbotReference(scope: unknown): void {
+    // TODO: cannwork 添加引用 api 就绪后在此调用
+    console.log(`[cannbot] add reference, scope=${String(scope)}`);
+  }
+
+  /** 查看会话：cannwork 对应 api 未就绪，先以日志占位。 */
+  private handleCannbotView(scope: unknown): void {
+    // TODO: cannwork 查看会话 api 就绪后在此实现
+    console.log(`[cannbot] view todo, scope=${String(scope)}`);
+  }
+
+  /**
+   * 执行优化：payload 字段（报告路径/算子名称）填入多行模板，首行为内置提示词，
+   * 激活 cannwork 后发起优化会话。
+   */
+  private async handlePerformOptimization(payload: unknown): Promise<void> {
+    try {
+      const effective = payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? payload as Record<string, unknown>
+        : {};
+
+      const inputText = `${CANNBOT_OPTIMIZE_PROMPT}
+报告路径：${toText(effective.report_path)}
+算子名称：${toText(effective.op_name)}
+`;
+
+      await this.ensureCannworkActive();
+      await vscode.commands.executeCommand(CANN_ASSIST_INVOKE_AGENT, inputText);
+    }
+    catch (error) {
+      await this.reportCannbotError(error, CANN_ASSIST_INVOKE_AGENT);
+    }
+  }
+
+  /** 打开CANNWork：激活后清空输入框（不自动发送），唤起其聊天面板。 */
+  private async handleOpenCannwork(): Promise<void> {
+    try {
+      await this.ensureCannworkActive();
+      await vscode.commands.executeCommand(CANN_ASSIST_SET_INPUT_TEXT, '', { autoSend: false });
+    }
+    catch (error) {
+      await this.reportCannbotError(error, CANN_ASSIST_SET_INPUT_TEXT);
     }
   }
 
