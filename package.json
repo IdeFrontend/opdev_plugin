@@ -14,9 +14,7 @@
   "main": "./out/extension.js",
   "browser": "./out/extension.js",
   "activationEvents": [
-    "onView:ascendCToolkitHomeTree",
-    "workspaceContains:package.json",
-    "onStartupFinished"
+    "*"
   ],
   "extensionPack": [
     "ms-vscode-remote.remote-ssh"

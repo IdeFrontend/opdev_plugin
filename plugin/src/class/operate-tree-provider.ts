@@ -7,6 +7,7 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
+import { createContextPublisher } from '@plugin/helpers/context-publisher';
 import { t } from 'i18next';
 import * as vscode from 'vscode';
 import * as fs from 'fs';
@@ -382,6 +383,7 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
     private readonly extensionUri: vscode.Uri,
     private readonly kind: OperateTreeKind = 'flow',
     context?: vscode.ExtensionContext,
+    private readonly publishContext = createContextPublisher().publish,
   ) {
     if (context) {
       context.subscriptions.push(vscode.window.onDidChangeActiveColorTheme(() => {
@@ -435,8 +437,6 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
   private sanitizerResultsTreeView?: vscode.TreeView<OperateNode>;
   private performanceRefreshRevision = 0;
   private sanitizerRefreshRevision = 0;
-  private performanceSelectionContextRevision = 0;
-  private performanceSelectionContextSync: Promise<void> = Promise.resolve();
   private readonly dumpTensorReportRootNodesByKey = new Map<string, OperateNode>();
   private dumpTensorResultsTreeView?: vscode.TreeView<OperateNode>;
   private dumpTensorRefreshRevision = 0;
@@ -756,6 +756,8 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
     const hasMultipleOperators = multipleResult.hasMultiple || false;
     const isStandardCustom = multipleResult.isStandardCustom || false;
     const showOperatorSearch = hasDevtoolConfig && (hasMultipleOperators || isStandardCustom);
+    // The independent project list is only for standard-custom workspaces with
+    // multiple operators. Single-operator workspaces still get the Actions tree.
     const showOperatorProjects = hasDevtoolConfig && hasMultipleOperators && isStandardCustom;
 
     const operators = multipleResult.operators
@@ -1047,7 +1049,7 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
     this.setSanitizerMarkedOnly(false);
 
     try {
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerMarkedOnly`, false);
+      await this.publishContext(`${CONTEXT_PREFIX}.sanitizerMarkedOnly`, false);
     }
     catch (error) {
       console.warn('[OperateTreeProvider.refreshSanitizerReports] marked filter context sync failed:', error);
@@ -2468,7 +2470,6 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
       : undefined;
 
     this.onDidChangePerformanceTreeDataEmitter.fire();
-    await this.syncPerformanceSelectionContext();
 
     if (focusReportKey) {
       await OperateTreeProvider.yieldToUi();
@@ -2581,8 +2582,6 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
     const treeView = this.performanceResultsTreeView;
 
     if (!node || !treeView) {
-      await this.syncPerformanceSelectionContext();
-
       return;
     }
 
@@ -2590,16 +2589,12 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
 
     try {
       if (!this.isPerformanceRefreshCurrent(refreshRevision)) {
-        await this.syncPerformanceSelectionContext();
-
         return;
       }
 
       await vscode.commands.executeCommand(`${TREE_VIEW_PERFORMANCE_RESULTS}.focus`);
 
       if (!this.isPerformanceRefreshCurrent(refreshRevision)) {
-        await this.syncPerformanceSelectionContext();
-
         return;
       }
 
@@ -2609,44 +2604,14 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
         expand: true,
       });
 
-      if (!this.isPerformanceRefreshCurrent(refreshRevision)) {
-        await this.syncPerformanceSelectionContext();
-
-        return;
-      }
     }
     catch (error) {
       console.warn('[OperateTreeProvider.revealPerformanceReport] reveal failed:', error);
     }
-
-    await this.syncPerformanceSelectionContext();
   }
 
   private isPerformanceRefreshCurrent(refreshRevision?: number): boolean {
     return refreshRevision === undefined || refreshRevision === this.performanceRefreshRevision;
-  }
-
-  private syncPerformanceSelectionContext(): Promise<void> {
-    const contextRevision = ++this.performanceSelectionContextRevision;
-    const syncPromise = this.performanceSelectionContextSync.then(async () => {
-      if (contextRevision !== this.performanceSelectionContextRevision) {
-        return;
-      }
-
-      const selected = this.getSelectedPerformanceReport();
-
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceReportSelected`, Boolean(selected));
-
-      if (contextRevision !== this.performanceSelectionContextRevision) {
-        return;
-      }
-
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceSelectedReportMarked`, Boolean(selected?.marked));
-    });
-
-    this.performanceSelectionContextSync = syncPromise.catch(() => undefined);
-
-    return syncPromise;
   }
 
   /**
@@ -2675,7 +2640,6 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
 
   selectPerformanceReport(reportKey: string): void {
     this.state.performance.selectedReportKey = reportKey;
-    void this.syncPerformanceSelectionContext();
   }
 
   getSelectedPerformanceReport(): PerformanceExecutionRecord | undefined {
@@ -4298,10 +4262,6 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
     await homeMethods.setSelectedOperators({ operatorIds: nextIds });
     this.state.selectedOperatorIds = nextIds;
     this.onDidChangeTreeDataEmitter.fire();
-  }
-
-  getPreparedAllSelected(): boolean {
-    return this.isPreparedAllSelected();
   }
 
   private getOperatorSelectorChildren(): OperateNode[] {

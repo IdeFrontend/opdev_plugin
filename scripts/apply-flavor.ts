@@ -356,12 +356,7 @@ function reverseSubstituteIdsInString(value: string, flavor: FlavorDefinition): 
 }
 
 /** Context keys that were historically unprefixed in package.json when clauses. */
-const LEGACY_BARE_CONTEXT_KEYS = [
-  'hasDevtoolConfig',
-  'operatorProjectMarked',
-  'multiOperatorProjectMarked',
-  'operatorProjectType',
-] as const;
+const LEGACY_BARE_CONTEXT_KEYS = ['hasDevtoolConfig'] as const;
 
 function normalizeLegacyContextKeysInString(value: string): string {
   let result = value;
