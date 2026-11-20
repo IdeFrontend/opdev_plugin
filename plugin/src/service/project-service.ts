@@ -21,13 +21,21 @@ import { updateShScript } from '@plugin/domain/models/project-model';
 import { generateOpsPrototype } from '@plugin/domain/services/ops-prototype';
 import { OpGeneratorFactory } from '@plugin/domain/services/op-generator-factory';
 import { ensureLaunchJsonExists } from '@plugin/domain/utils/project-utils';
+import {
+  TORCH_LIBRARY_REMOTE_PYTHON, TORCH_LIBRARY_TEMPLATE,
+} from '@plugin/domain/utils/debug-config-resolver';
 import { ConfigService } from '@plugin/service/config-service';
+import { getRemoteToolConfig } from '@plugin/helpers/remote-command';
 import {
   getAscendEnvScriptWithWorkspaceOverride,
   getConfiguredEnvironmentScriptPath,
   getEnvironmentScriptPathFromWorkspace,
 } from '@plugin/helpers/operator-project-workspace-config';
 import { appendLog } from '@plugin/helpers/output-channel';
+
+export type OperatorGenerationParams = CreateOpsByPrototypeParams & {
+  configureRemoteTorchLibrary?: boolean;
+};
 
 export class ProjectService {
   /**
@@ -117,7 +125,7 @@ export class ProjectService {
   /**
    * Generate operator project from prototype
    */
-  async createOpsByPrototype(params: CreateOpsByPrototypeParams): Promise<void> {
+  async createOpsByPrototype(params: OperatorGenerationParams): Promise<void> {
     const pm = ProjectManager.getInstance();
     const context = this.getContext();
     const projectPath = params.projectPath || pm.projectPath;
@@ -172,7 +180,22 @@ export class ProjectService {
         generator.executeGeneration();
       }
 
-      await ensureLaunchJsonExists(opPath);
+      const configureRemote = params.configureRemoteTorchLibrary
+        && params.opType === 'cann' && params.templateName === TORCH_LIBRARY_TEMPLATE;
+      const remoteConfig = configureRemote ? await getRemoteToolConfig() : undefined;
+      const host = remoteConfig?.host?.trim();
+      const remotePython = host && remoteConfig?.series ? TORCH_LIBRARY_REMOTE_PYTHON : undefined;
+
+      if (configureRemote) {
+        await ensureLaunchJsonExists(opPath, undefined, {
+          host,
+          python: remotePython,
+        });
+      }
+      else {
+        await ensureLaunchJsonExists(opPath);
+      }
+
       // Seed default settings from the PROJECT (collection root) — the
       // root-keyed model: a standard-custom collection has one config set
       // against the root build.sh, and a new sub-operator is selected only via
@@ -184,6 +207,7 @@ export class ProjectService {
         params.opType || 'ascend',
         projectPath,
         params.templateName,
+        remotePython !== undefined,
       );
 
       console.log(

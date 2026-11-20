@@ -14,10 +14,11 @@ import { sanitizerTargetKeyForOp } from '@plugin/domain/models/op-record';
 import * as fs from 'fs';
 import { CommandExecutor } from '@plugin/class/command-options';
 import { ProjectManager } from '@plugin/core/project/project-manager';
-import { projectService } from '@plugin/service/project-service';
+import {
+  projectService, type OperatorGenerationParams,
+} from '@plugin/service/project-service';
 import {
   CreateOpsParams,
-  CreateOpsByPrototypeParams,
   CreatedProjectParams,
   OpenProjectParams,
 } from '@shared/api-types';
@@ -54,6 +55,8 @@ import {
 } from '@plugin/domain/utils/genop-command';
 import { COMMAND_CREATE_DIRECTORY } from '@plugin/constants';
 import { buildOpenFolderWindowOptions } from '@plugin/helpers/open-folder-window-options';
+import { OperatorProjectViewId } from '@shared/project-type-view-id';
+import { TORCH_LIBRARY_TEMPLATE } from '@plugin/domain/utils/debug-config-resolver';
 
 // Auxiliary function: get extension context
 function getExtensionContext(): vscode.ExtensionContext {
@@ -220,7 +223,7 @@ export const welcomeMethods = {
    * Create operators through prototypes
    * @param params - parameters
    */
-  async createOpsByPrototype(params: CreateOpsByPrototypeParams): Promise<void> {
+  async createOpsByPrototype(params: OperatorGenerationParams): Promise<void> {
     // The structure comes from OpGeneratorFactory and the default settings from
     // ConfigService.ensureOpDevtoolsSettingsSeeded.
     await projectService.createOpsByPrototype(params);
@@ -233,8 +236,6 @@ export const welcomeMethods = {
   async createdProject(params: CreatedProjectParams): Promise<void> {
     try {
       await whenPostActivateBootstrapReady();
-
-      const context = getExtensionContext();
 
       vscode.window.showInformationMessage(t('welcome.initializing'));
 
@@ -447,14 +448,17 @@ export const welcomeMethods = {
 
       console.log('vscode.openFolder, opening new directory', localUri);
 
-      // Show creation success message
-      vscode.window.showInformationMessage(t('welcome.projectCreated', { name: params.projectName }));
+      const isTorchLibraryCreation = params.createOperatorProjectDictoryFileType === OperatorProjectViewId.CANN
+        && params.templateName === TORCH_LIBRARY_TEMPLATE;
 
-      await ensureLaunchJsonExists(fullProjectPath);
+      if (!isTorchLibraryCreation) {
+        vscode.window.showInformationMessage(t('welcome.projectCreated', { name: params.projectName }));
+        await ensureLaunchJsonExists(fullProjectPath);
+      }
 
       // Save templateName to globalState for subsequent use
-      if (params.templateName) {
-        context.globalState.update('templateName', params.templateName);
+      if (!isTorchLibraryCreation && params.templateName) {
+        getExtensionContext().globalState.update('templateName', params.templateName);
       }
 
       // Execute the command to create an operator file
@@ -481,6 +485,14 @@ export const welcomeMethods = {
               {
                 createOperatorProjectDirectoryFileType:
                   params.createOperatorProjectDictoryFileType,
+                ...(isTorchLibraryCreation
+                  ? {
+                    newProject: {
+                      projectPath: fullProjectPath,
+                      templateName: params.templateName,
+                    },
+                  }
+                  : {}),
                 ...(isSubOp && parentCollection
                   ? {
                     subOperatorContext: {
@@ -499,6 +511,10 @@ export const welcomeMethods = {
           },
         );
         console.log('createdProject: create operator file command executed successfully');
+
+        if (isTorchLibraryCreation) {
+          vscode.window.showInformationMessage(t('welcome.projectCreated', { name: params.projectName }));
+        }
       }
       catch (error) {
         console.error('createdProject: failed to execute create operator file command:', error);

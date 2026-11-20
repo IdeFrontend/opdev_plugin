@@ -26,16 +26,37 @@ import {
   getKnownSetEnvScriptPath,
 } from './msdebug-env';
 import { getRemoteToolHost } from '@plugin/helpers/remote-command';
+import { TORCH_LIBRARY_REMOTE_SCRIPT } from './debug-config-resolver';
 
 const execAsync = promisify(exec);
 
-function buildDebugLaunchConfig(): typeof debugLaunch {
+function buildDebugLaunchConfig(
+  projectDir: string,
+  remoteHost: string | undefined,
+  remotePython?: string,
+): typeof debugLaunch {
   const envScript = `\${workspaceFolder}/${getIdeConfigDirName()}/.env`;
 
   return {
     configurations: debugLaunch.configurations.map((config) => ({
       ...config,
       environmentScripts: [envScript],
+      ...(config.name === 'remote-debug' && config.remoteConfig
+        ? {
+          remoteConfig: {
+            ...config.remoteConfig,
+            host: remoteHost || config.remoteConfig.host,
+            remoteWorkspaceFolder: projectDir,
+          },
+          ...(remotePython
+            ? {
+              cwd: '${remoteWorkspaceFolder}/build',
+              target: remotePython,
+              targetArgs: [TORCH_LIBRARY_REMOTE_SCRIPT],
+            }
+            : {}),
+        }
+        : {}),
     })) as typeof debugLaunch['configurations'],
   };
 }
@@ -43,6 +64,8 @@ function buildDebugLaunchConfig(): typeof debugLaunch {
 export async function ensureLaunchJsonExists(
   op_path: string | undefined,
   create_by?: string | null,
+  remote?: { host?: string;
+    python?: string },
 ) {
   console.log('ensureLaunchJsonExists called, op_path:', op_path, 'create_by:', create_by);
 
@@ -102,39 +125,32 @@ export async function ensureLaunchJsonExists(
   // Create launch.json
   if (!fs.existsSync(launchJsonPath)) {
     console.log('ensureLaunchJsonExists: creating launch.json file...');
-    const launchJsonContent = JSON.stringify(buildDebugLaunchConfig(), null, 2);
+    let remoteHost = remote?.host;
 
-    await fs.writeFile(
-      launchJsonPath,
-      launchJsonContent,
-      'utf-8',
-    );
-    console.log('ensureLaunchJsonExists: launch.json file created successfully');
+    if (!remote) {
+      try {
+        remoteHost = await getRemoteToolHost();
+      }
+      catch (error) {
+        console.warn('ensureLaunchJsonExists: failed to read remote host:', error);
+      }
+    }
 
     try {
-      const remoteHost = await getRemoteToolHost();
-      const launchJson = JSON.parse(launchJsonContent);
-
-      for (const config of launchJson.configurations) {
-        if (config.name === 'remote-debug' && config.remoteConfig) {
-          if (remoteHost) {
-            config.remoteConfig.host = remoteHost;
-          }
-
-          config.remoteConfig.remoteWorkspaceFolder = projectDir;
-          break;
-        }
-      }
-
       await fs.writeFile(
         launchJsonPath,
-        JSON.stringify(launchJson, null, 2),
-        'utf-8',
+        JSON.stringify(buildDebugLaunchConfig(projectDir, remoteHost, remote?.python), null, 2),
+        {
+          encoding: 'utf8',
+          flag: 'wx',
+        },
       );
-      console.log('ensureLaunchJsonExists: remote-debug config updated');
+      console.log('ensureLaunchJsonExists: launch.json file created successfully');
     }
     catch (error) {
-      console.warn('ensureLaunchJsonExists: failed to update remote-debug config:', error);
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw new Error(`${launchJsonPath}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
   }
   else {

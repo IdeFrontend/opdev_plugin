@@ -13,6 +13,9 @@ import * as vscode from 'vscode';
 
 import { joinIdeConfigPath } from '@plugin/helpers/ide-config-dir';
 import { backfillMsdebugLibInEnvFile } from '@plugin/domain/utils/msdebug-env';
+import {
+  TORCH_LIBRARY_REMOTE_PYTHON, TORCH_LIBRARY_REMOTE_SCRIPT,
+} from './debug-config-resolver';
 
 export type DebugOperatorRef = {
   name: string;
@@ -104,6 +107,14 @@ export const DEFAULT_MSDEBUG_TARGET = '${workspaceFolder}/build/${workspaceFolde
 
 /** The untouched template target for remote-debug — uses remote workspace variable. */
 export const DEFAULT_REMOTE_MSDEBUG_TARGET = '${remoteWorkspaceFolder}/build/${workspaceFolderBasename}';
+
+function isRemoteTorchLibraryLaunch(config: Record<string, unknown>): boolean {
+  return config.name === 'remote-debug'
+    && config.target === TORCH_LIBRARY_REMOTE_PYTHON
+    && Array.isArray(config.targetArgs)
+    && config.targetArgs.some((arg: unknown) => typeof arg === 'string'
+      && (arg === TORCH_LIBRARY_REMOTE_SCRIPT || arg.endsWith('/run.py')));
+}
 
 /** 1.3.2 auto-adapt wrote workspace-root `build/<name>`; nested ops-math needs replacing. */
 const LEGACY_ROOT_BUILD_TARGET = /^\$\{workspaceFolder\}\/build\/[^/]+$/;
@@ -232,16 +243,10 @@ export type ConfiguredDebugTarget = {
   resolvedPath: string;
 };
 
-/**
- * Read the configured `target` of the `msdebug` / `msdebug-cpu` / `remote-debug`
- * launch config `configName` from `<ide>/launch.json`, with placeholders resolved
- * against `workspaceRoot`. Returns `undefined` when launch.json is absent,
- * unparseable, or the config/target is missing.
- */
-export function getConfiguredDebugTarget(
+function readNamedDebugLaunchConfig(
   workspaceRoot: string,
   configName: string,
-): ConfiguredDebugTarget | undefined {
+): Record<string, unknown> | undefined {
   const launchJsonPath = joinIdeConfigPath(workspaceRoot, 'launch.json');
 
   if (!fs.existsSync(launchJsonPath)) {
@@ -257,11 +262,30 @@ export function getConfiguredDebugTarget(
     return undefined;
   }
 
-  if (!Array.isArray(parsed.configurations)) {
+  if (!Array.isArray(parsed?.configurations)) {
     return undefined;
   }
 
-  const config = parsed.configurations.find((cfg) => cfg.name === configName);
+  return parsed.configurations.find((cfg) => cfg?.name === configName);
+}
+
+export function hasRemoteTorchLibraryLaunch(workspaceRoot: string): boolean {
+  const config = readNamedDebugLaunchConfig(workspaceRoot, 'remote-debug');
+
+  return config !== undefined && isRemoteTorchLibraryLaunch(config);
+}
+
+/**
+ * Read the configured `target` of the `msdebug` / `msdebug-cpu` / `remote-debug`
+ * launch config `configName` from `<ide>/launch.json`, with placeholders resolved
+ * against `workspaceRoot`. Returns `undefined` when launch.json is absent,
+ * unparseable, or the config/target is missing.
+ */
+export function getConfiguredDebugTarget(
+  workspaceRoot: string,
+  configName: string,
+): ConfiguredDebugTarget | undefined {
+  const config = readNamedDebugLaunchConfig(workspaceRoot, configName);
 
   if (!config) {
     return undefined;
@@ -487,6 +511,10 @@ export async function updateMsdebugTarget(
   let blockedByUserTarget = false;
 
   for (const cfg of parsed.configurations) {
+    if (isRemoteTorchLibraryLaunch(cfg)) {
+      continue;
+    }
+
     if (cfg.name === 'remote-debug') {
       const current = typeof cfg.target === 'string' ? cfg.target : undefined;
       const exists = !!current && fs.existsSync(resolveTargetPath(current, workspaceRoot));
@@ -546,7 +574,7 @@ export function patchMsdebugLaunchConfigTarget(
 ): vscode.DebugConfiguration {
   const isRemote = config.name === 'remote-debug';
 
-  if (!isRemote && config.name !== 'msdebug' && config.name !== 'msdebug-cpu') {
+  if (isRemoteTorchLibraryLaunch(config) || (!isRemote && config.name !== 'msdebug' && config.name !== 'msdebug-cpu')) {
     return config;
   }
 

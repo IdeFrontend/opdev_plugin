@@ -41,6 +41,7 @@ export default {
   'welcome.genopRunning': 'Generating operator via build.sh --genop…',
   'welcome.genopFellBack': 'build.sh --genop did not produce operator source; falling back to template scaffolding.',
   'welcome.createDirOkCreateFilesError': 'Project directory created, but creating operator files failed: {{error}}',
+  'project.remoteRunSettingsWriteFailed': 'Could not save the run command.',
   'welcome.createProjectFailed': 'Failed to create operator project: {{error}}',
   'welcome.openProjectFailed': 'Failed to open operator project: {{error}}',
   'welcome.createProjectDirFailed': 'Failed to create project directory: {{error}}',

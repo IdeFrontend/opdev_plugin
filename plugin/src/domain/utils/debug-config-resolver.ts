@@ -26,7 +26,11 @@ const PYTHON_LAUNCH_CONFIGS: ReadonlySet<string> = new Set([
   DEBUG_LAUNCH_CONFIG.MSDEBUG_TRITON_NPU,
 ]);
 
-const TORCH_LIBRARY_TEMPLATE = 'torch_library_template';
+export const TORCH_LIBRARY_TEMPLATE = 'torch_library_template';
+
+export const TORCH_LIBRARY_REMOTE_PYTHON = '/usr/local/bin/python';
+
+export const TORCH_LIBRARY_REMOTE_SCRIPT = '${remoteWorkspaceFolder}/run.py';
 
 /** Launch configs that patch `target` / `targetArgs` / `cwd` instead of a binary path. */
 export function isPythonDebugLaunchConfig(configName: string): boolean {

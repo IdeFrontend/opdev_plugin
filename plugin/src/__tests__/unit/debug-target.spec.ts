@@ -370,6 +370,33 @@ describe('updateMsdebugTarget', () => {
     }
   });
 
+  it('preserves remote torch_library Python in the file and the Run panel even if a local binary exists', async () => {
+    const configuration = {
+      name: 'remote-debug',
+      type: 'msdebug-mi-remote',
+      request: 'launch',
+      cwd: '${remoteWorkspaceFolder}/build',
+      target: '/usr/local/bin/python',
+      targetArgs: ['${remoteWorkspaceFolder}/run.py'],
+    };
+
+    mkWorkspace([configuration]);
+    const operator = {
+      name: 'op',
+      path: buildOperatorBinary('op', 'op'),
+    };
+
+    await updateMsdebugTarget(root, operator);
+
+    expect(readConfigs())
+      .toEqual([configuration]);
+    expect(patchMsdebugLaunchConfigTarget(root, {
+      ...configuration,
+      targetArgs: ['/mnt/workspace/op/run.py'],
+    }, operator).target)
+      .toBe(configuration.target);
+  });
+
   it('auto-adapts the msdebug target to a nested AscendC operator binary', async () => {
     mkWorkspace([
       {

@@ -85,9 +85,9 @@ Defaults in composable: `projectPath` `/home/developer`, `projectSH` `/etc/profi
 6. Optional `projectSH`: `chmod +x` + execute via `CommandExecutor` (failures logged only).
 7. For a STANDARD_CUSTOM child, append it once to the root record's regular or experimental operator list in `cache.folders[rootKey]` scan state using normalized-path identity. The child is never registered as a standalone project. Other project types use `projectService.init` → `ProjectManager` context + `op-devtools.projectType` workspace setting for the new standalone root.
 8. Seed `cache.sanitizerPythonTarget` (keyed by the canonical operator name via `sanitizerTargetKeyForOp`) for **PYASC** / **TRITON** (`python3 ./<projectName>.py`) and for `torch_library_template` (`python ../run.py`), so a fresh creation already resolves the base sanitizer Python target.
-9. `revealInExplorer` on the new folder (best effort), show `welcome.projectCreated`, and run `ensureLaunchJsonExists(fullProjectPath)`.
-10. If `params.templateName` is set, store it in `globalState.templateName` for `createDictory`.
-11. Invoke `huawei-op-devtools.createDictory` with `subOperatorContext` (collection root path, operator name, child output path, `skipFileGeneration`) for an in-place STANDARD_CUSTOM child; other flows pass only `createOperatorProjectDirectoryFileType`.
+9. `revealInExplorer` on the new folder (best effort). Except for new `torch_library_template` projects, show `welcome.projectCreated` and run `ensureLaunchJsonExists(fullProjectPath)`.
+10. Pass the project path and template name directly to `createDictory` for new `torch_library_template` projects; other templates still use `globalState.templateName`.
+11. Invoke `huawei-op-devtools.createDictory` with `subOperatorContext` (collection root path, operator name, child output path, `skipFileGeneration`) for an in-place STANDARD_CUSTOM child. New `torch_library_template` projects generate their configurations before the folder opens: if `remote_tool.sh config` returns a nonempty `HOST` and supported `SERIES`, the default run command is `python <absolute-project-path>/run.py`, and `remote-debug` launches `run.py` with the fixed `/usr/local/bin/python` path from the remote `build/` directory. Creation does not probe the interpreter or overwrite existing configuration.
 12. On scaffold failure, show `welcome.createDirOkCreateFilesError` and keep the directory.
 13. In-place children remain in the current collection window. Standalone projects prompt for current versus new window before `vscode.openFolder`.
 

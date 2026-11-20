@@ -277,6 +277,7 @@ describe('ProjectService.createOpsByPrototype', () => {
         'ascend',
         '/repo/ops',
         'template-a',
+        false,
       );
     expect(vscode.window.showInformationMessage)
       .toHaveBeenCalledWith('project.createOpFileSuccess');

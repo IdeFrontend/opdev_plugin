@@ -85,9 +85,9 @@ composable 中的默认值：`projectPath` 为 `/home/developer`，`projectSH` �
 6. 可选的 `projectSH`：通过 `CommandExecutor` 执行 `chmod +x` + 执行（失败仅记日志）。
 7. 对于 STANDARD_CUSTOM 子项，使用规范化路径标识，将其一次性追加到 `cache.folders[rootKey]` 扫描状态中根记录的常规或实验算子列表。该子项绝不会被注册为独立项目。其他项目类型使用 `projectService.init` → `ProjectManager` 上下文 + `op-devtools.projectType` 工作区设置，作为新的独立根。
 8. 为 **PYASC** / **TRITON**（`python3 ./<projectName>.py`）和 `torch_library_template`（`python ../run.py`）预置 `cache.sanitizerPythonTarget`（通过 `sanitizerTargetKeyForOp` 以规范算子名为键），使新建项目即刻能解析出基础 sanitizer Python 目标。
-9. 对新文件夹执行 `revealInExplorer`（尽力而为），显示 `welcome.projectCreated`，并运行 `ensureLaunchJsonExists(fullProjectPath)`。
-10. 若设置了 `params.templateName`，将其存入 `globalState.templateName` 供 `createDictory` 使用。
-11. 调用 `huawei-op-devtools.createDictory`；对原地生成的 STANDARD_CUSTOM 子项传入 `subOperatorContext`（集合根路径、算子名、子项输出路径、`skipFileGeneration`）；其他流程只传 `createOperatorProjectDirectoryFileType`。
+9. 对新文件夹执行 `revealInExplorer`（尽力而为）。除新建 `torch_library_template` 外，显示 `welcome.projectCreated`，并运行 `ensureLaunchJsonExists(fullProjectPath)`。
+10. 新建 `torch_library_template` 直接把工程路径和模板名传给 `createDictory`；其他模板仍使用 `globalState.templateName`。
+11. 调用 `huawei-op-devtools.createDictory`；对原地生成的 STANDARD_CUSTOM 子项传入 `subOperatorContext`（集合根路径、算子名、子项输出路径、`skipFileGeneration`）。新建 `torch_library_template` 在打开工程前生成配置：当 `remote_tool.sh config` 返回非空 `HOST` 和受支持的 `SERIES` 时，默认运行命令为 `python <工程绝对路径>/run.py`，且 `remote-debug` 从远端 `build/` 目录用固定路径 `/usr/local/bin/python` 启动 `run.py`。创建时不探测解释器，也不覆盖已有配置。
 12. 脚手架失败时显示 `welcome.createDirOkCreateFilesError` 并保留目录。
 13. 原地生成的子项停留在当前集合窗口。独立项目在 `vscode.openFolder` 前会提示选择当前窗口还是新窗口。
 
