@@ -67,3 +67,5 @@
 依赖连线完整交互、多选汇总、右键菜单、源码 / 缓存等次级页签、Roofline与内存拓扑图等仍在后续阶段；界面上若未出现，表示当前报告或版本尚未提供。
 
 > **注意**：正式报告扩展名为 `.npu-rep`。工程样例中的经典 `.rep` 仅用于开发与测试，不是插件对外支持的产品别名。
+
+当前已交付功能的详细数据表与界面说明见《[NPUSim 性能分析报告指南（已交付功能）](docs/npusim-profiling-report-guide-zh.md)》，另有[英文版](docs/npusim-profiling-report-guide.md)。

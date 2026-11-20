@@ -94,14 +94,17 @@ pnpm run compile
 
 ## Icon font regeneration
 
-When SVG sources under `web/src/assets/svg` change (excluding `web/src/assets/svg/animated`), regenerate the font:
+`web/src/assets/fonts/opdevtools-icons.woff` is a **generated artifact and is not committed** (binary files are not allowed in the repository). It is regenerated automatically from the SVG sources in `web/src/assets/svg` (excluding `web/src/assets/svg/animated`) whenever web compilation runs (`compile:web`, `compile:web:debug`, `compile:web:readable` all invoke it first).
+
+To regenerate it manually (e.g. after changing SVG sources):
 
 ```bash
 pnpm run build:icons-font
 ```
 
 - **Script:** `scripts/build-icons-font.mjs`
-- **Output:** `web/src/assets/fonts/opdevtools-icons.woff`
+- **Output:** `web/src/assets/fonts/opdevtools-icons.woff` (gitignored) and `opdevtools-icons-preview.html` (committed, for glyph preview)
+- The Vite build copies the generated font to `out/web/fonts/`, which is where `contributes.icons` (`fontPath`) picks it up
 
 ## Run the extension in VS Code
 
