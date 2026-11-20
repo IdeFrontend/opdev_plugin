@@ -9,6 +9,7 @@
 - **npu-compute 上板分析新增 PmSampling 检测项** — 数据采集配置弹窗与对应工作区设置同步新增 PmSampling。
 - **npu-check 新增 initcheck / racecheck 检测选项** — 异常检测在 npu-check 工具下支持初始化检测与竞争检测。
 - **异常检测结果支持直接打开日志文件（[#93](https://gitcode.com/opdevtools/plugin_release/issues/93)）** — 检测完成后可直接从结果打开对应日志文件。
+- **重新扫描标准自定义算子工程** — 重新加载窗口或重置工程配置后，插件重新读取磁盘上的算子目录，更新列表并移除已删除的算子。
 - **CANNWork 配套扩展静默自动安装** — 支持插件激活后自动检测配套扩展 CANNWork（`cann-pub.cannbot-toolkit`）：未安装或已装版本低于 2.0.0 时，从当前配置的扩展市场静默安装最新稳定版。已安装且达标的版本交由 VS Code 原生自动更新维护。调用 `cannwork.invokeAgent` 前会显式激活 CANNWork，消除「已安装未激活」导致命令找不到的时间窗。
 - **其它修复与改进** — mssanitizer 新版本不再追加 `-gline-tables-only` 参数；性能报告支持经宿主文件系统解析缺失的 Ascend C 源码并修复 Source 标签页高亮（Sudu worker）；插件安装时自动卸载旧版 `hicann.ascend-c-toolkit` 扩展；修复 [#89-#92],远程脚本探测机制增加重试（[#96](https://gitcode.com/opdevtools/plugin_release/issues/96)）。
 

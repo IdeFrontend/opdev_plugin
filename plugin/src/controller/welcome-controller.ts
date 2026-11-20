@@ -39,7 +39,6 @@ import {
 import {
   appendOperatorToFolderScanState,
   readWorkspaceCache,
-  updateFolderScanState,
   updateWorkspaceCache,
 } from '@plugin/helpers/workspace-cache';
 import { isSubOperatorCreation } from '@plugin/domain/utils/sub-operator-creation';
@@ -55,7 +54,9 @@ import {
 } from '@plugin/domain/utils/genop-command';
 import { COMMAND_CREATE_DIRECTORY } from '@plugin/constants';
 import { buildOpenFolderWindowOptions } from '@plugin/helpers/open-folder-window-options';
-import { OperatorProjectViewId } from '@shared/project-type-view-id';
+import {
+  isStandardCustomProjectType, OperatorProjectViewId,
+} from '@shared/project-type-view-id';
 import { TORCH_LIBRARY_TEMPLATE } from '@plugin/domain/utils/debug-config-resolver';
 
 // Auxiliary function: get extension context
@@ -206,6 +207,19 @@ async function ensureProjectIdeConfigAndSettings(
   }
   catch (error) {
     console.warn(`[openProject] Settings seeding failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function refreshOperatorList(projectPath: string, projectType?: string | null): Promise<void> {
+  if (!isStandardCustomProjectType(projectType)) {
+    return;
+  }
+
+  try {
+    await WorkspaceDetectorService.refreshStandardCustomOperators(projectPath);
+  }
+  catch (error) {
+    console.warn(`[openProject] Failed to detect operator info: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -598,11 +612,11 @@ export const welcomeMethods = {
           console.warn(`[openProject] Settings seeding failed: ${error instanceof Error ? error.message : String(error)}`);
         }
 
-        if (!isFromSystem) {
-          await requestSidebarContextsRefresh();
+        if (isFromSystem) {
+          await refreshOperatorList(existingProject.project_path, existingProject.project_type);
         }
-
-        if (!isFromSystem) {
+        else {
+          await requestSidebarContextsRefresh();
           openFolderFn(params.projectPath);
         }
 
@@ -691,36 +705,14 @@ export const welcomeMethods = {
 
       await pm.checkVscode();
 
+      await refreshOperatorList(projectFullPath, rootDetection.projectType);
+
       if (!isFromSystem) {
         await requestSidebarContextsRefresh();
       }
 
       if (!isFromSystem) {
         await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
-      }
-
-      // If it is a standard custom operator, scan the operator collection and operator
-      // and persist the scan state into the workspace cache (do not create a new projects item for it)
-      if (rootDetection.projectType === OperatorProjectType.STANDARD_CUSTOM) {
-        try {
-          console.log('[openProject] Standard custom operators detected, scanning operator groups and operators...');
-          const {
-            opsMeet, opsList, experimentalOpsList,
-          } = WorkspaceDetectorService.scanOpsMeetAndOpsLists(projectFullPath);
-
-          console.log(`[openProject] Operator group list: ${opsMeet.map((m) => m.name)
-            .join(', ')}`);
-          console.log(`[openProject] Regular operators: ${opsList.length}, experimental operators: ${experimentalOpsList.length}`);
-          await updateFolderScanState(projectFullPath, {
-            opsMeet,
-            opsList,
-            experimentalOpsList,
-          });
-          console.log(`[openProject] Stored ${opsMeet.length} operator groups, ${opsList.length} regular operators, and ${experimentalOpsList.length} experimental operators`);
-        }
-        catch (error) {
-          console.warn(`[openProject] Failed to detect operator info: ${error instanceof Error ? error.message : String(error)}`);
-        }
       }
 
       // normalized path

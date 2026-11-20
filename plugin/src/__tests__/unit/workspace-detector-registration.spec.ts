@@ -187,6 +187,17 @@ describe('WorkspaceDetectorService standard-custom registration', () => {
       ],
     });
 
+    (WorkspaceDetectorService.scanOpsMeetAndOpsLists as jest.Mock).mockReturnValueOnce({
+      ...scannedOperators,
+      opsList: [
+        ...scannedOperators.opsList,
+        {
+          name: 'existing',
+          path: '/repo/ops-math/math/existing',
+          isCompiled: false,
+        },
+      ],
+    });
     await WorkspaceDetectorService.detectAndRegisterWorkspace(workspacePath);
 
     expect(OperatorProjectDetector.detectOperatorProject).not.toHaveBeenCalled();

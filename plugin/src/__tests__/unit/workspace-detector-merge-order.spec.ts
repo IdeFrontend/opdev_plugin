@@ -54,8 +54,8 @@ describe('WorkspaceDetectorService.mergeOperators order', () => {
       ]);
   });
 
-  it('re-sorts the existing entries instead of keeping the stale order', () => {
-    const merged = merge.call(WorkspaceDetectorService, [
+  it('re-sorts scanned entries instead of keeping their previous cached order', () => {
+    const existingOperators = [
       {
         name: 'z_op',
         path: '/c/root/z_op',
@@ -65,7 +65,8 @@ describe('WorkspaceDetectorService.mergeOperators order', () => {
         name: 'a_op',
         path: '/c/root/a_op',
       },
-    ], []);
+    ];
+    const merged = merge.call(WorkspaceDetectorService, existingOperators, existingOperators);
 
     expect(merged.map((op) => op.name))
       .toEqual([
