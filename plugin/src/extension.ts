@@ -222,6 +222,7 @@ import { readWorkspaceProjectTypeSetting } from './helpers/operator-project-work
 import { projectService } from './service/project-service';
 import { OperatorProjectIconTheme } from './class/operator-project-icon-theme';
 import { registerSidebarContextsRefresh } from './helpers/sidebar-context-refresh';
+import { createContextPublisher } from './helpers/context-publisher';
 import { importLegacyWorkspaceState } from './helpers/legacy-state-importer';
 import {
   getDevtoolConfigPath,
@@ -244,7 +245,7 @@ import {
   dispatchStopAllFlowActions,
   dispatchStopCompileRunFlow,
   dispatchStopTask,
-  isFlowStopAllVisible,
+  shouldShowCompileRunStopAll,
   registerFlowPreemptListener,
   subscribeCompileRunGateUiState,
 } from './helpers/task-method-dispatch';
@@ -289,17 +290,6 @@ function resolvePerformanceReportKeyFromTreeItem(node: OperateNode): string | un
   return decodeURIComponent(rawId.replace(/^performance-report:/, ''));
 }
 
-async function applyPerformanceReportSelection(
-  operateTreeProvider: OperateTreeProvider,
-  reportKey: string,
-): Promise<void> {
-  operateTreeProvider.selectPerformanceReport(reportKey);
-  const selected = operateTreeProvider.getSelectedPerformanceReport();
-
-  await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceReportSelected`, Boolean(selected));
-  await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceSelectedReportMarked`, Boolean(selected?.marked));
-}
-
 /** Explorer context passes a `file:` URI; `view/title` often passes unrelated values (e.g. `TreeView`). */
 function isExplorerResourceFileUri(candidate: unknown): candidate is vscode.Uri {
   return (
@@ -309,36 +299,29 @@ function isExplorerResourceFileUri(candidate: unknown): candidate is vscode.Uri 
   );
 }
 
-// Register resource selection change monitoring and dynamically update context variables.
-// Update context variables before command execution so menu display logic works correctly.
-const updateContextForUri = async (uri: vscode.Uri | undefined) => {
-  if (!uri) {
-    await vscode.commands.executeCommand('setContext', contextKey('operatorProjectMarked'), false);
-    await vscode.commands.executeCommand('setContext', contextKey('multiOperatorProjectMarked'), false);
-    await vscode.commands.executeCommand('setContext', contextKey('operatorProjectType'), '');
+// Share the active refresh and read the latest state once more if another request arrives.
+function coalesceRefresh(refresh: ()=> Promise<void>): ()=> Promise<void> {
+  let active: Promise<void> | undefined;
+  let pending = false;
 
-    return;
-  }
+  return () => {
+    pending = true;
+    active ??= Promise.resolve()
+      .then(async () => {
+        try {
+          do {
+            pending = false;
+            await refresh();
+          } while (pending);
+        }
+        finally {
+          active = undefined;
+        }
+      });
 
-  const checkResult = await FolderContextMenuService.checkIsOperatorProject(uri);
-
-  await vscode.commands.executeCommand(
-    'setContext',
-    contextKey('operatorProjectMarked'),
-    checkResult.isOperatorProject && !checkResult.isMultiProject,
-  );
-  await vscode.commands.executeCommand(
-    'setContext',
-    contextKey('multiOperatorProjectMarked'),
-    checkResult.isMultiProject,
-  );
-
-  await vscode.commands.executeCommand(
-    'setContext',
-    contextKey('operatorProjectType'),
-    checkResult.projectType || '',
-  );
-};
+    return active;
+  };
+}
 
 /**
  * Plug-in activation entry function
@@ -396,11 +379,41 @@ export async function activate(context: vscode.ExtensionContext) {
   insightService.initializeInsight(context)
     .catch((error) => console.error('[activate] Failed to initialize insight:', error));
 
-  // Whether devtool_config.json exists (drives command visibility)
-  let hasDevtoolConfig = await configService.checkDevtoolConfig();
+  let hasDevtoolConfig = false;
+  let disposed = false;
+
+  context.subscriptions.push({
+    dispose: () => {
+      disposed = true;
+    },
+  });
+
+  const stTestHistoryVisibilityKey = contextKey('showStTestHistory');
+  const {
+    publish: publishContext,
+    getPublishedValue,
+  } = createContextPublisher(() => disposed, {
+    // These manifest conditions treat an unset key like false. Seed them once
+    // per activation to skip default writes without skipping later true → false.
+    [contextKey('allOperatorsSelected')]: false,
+    [contextKey('dumpTensorComparing')]: false,
+    [contextKey('dumpTensorMarkedOnly')]: false,
+    [contextKey('hasDevtoolConfig')]: false,
+    [contextKey('operatorActionQueueStopAllVisible')]: false,
+    [contextKey('operatorProjectsSearchActive')]: false,
+    [contextKey('performanceMarkedOnly')]: false,
+    [contextKey('sanitizerAiFixAvailable')]: false,
+    [contextKey('sanitizerDuplicatesHidden')]: false,
+    [contextKey('sanitizerMarkedOnly')]: false,
+    [contextKey('showHomeTree')]: false,
+    [contextKey('showOperateTree')]: false,
+    [contextKey('showOperatorProjects')]: false,
+    [contextKey('showOperatorSearch')]: false,
+    [stTestHistoryVisibilityKey]: false,
+  });
 
   const homeTreeProvider = new HomeTreeProvider();
-  const operateTreeProvider = new OperateTreeProvider(context.extensionUri, 'flow', context);
+  const operateTreeProvider = new OperateTreeProvider(context.extensionUri, 'flow', context, publishContext);
   let stTestHistoryWorkspaces: Array<{
     root: string;
     name: string;
@@ -435,7 +448,90 @@ export async function activate(context: vscode.ExtensionContext) {
   StTestResultsPanel.setHistoryTreeProvider(stTestRunHistoryTreeProvider);
 
   OperateTreeProvider.registerOperateFlowTreeProvider(operateTreeProvider);
-  const operatorProjectsTreeProvider = new OperateTreeProvider(context.extensionUri, 'operatorProjects', context);
+  const operatorProjectsTreeProvider = new OperateTreeProvider(context.extensionUri, 'operatorProjects', context, publishContext);
+  const publishSidebarContexts = async (values: Record<string, boolean>): Promise<void> => {
+    // Finish all writes before another refresh can publish a newer snapshot.
+    const results = await Promise.allSettled(Object.entries(values)
+      .map(([
+        key,
+        value,
+      ]) => publishContext(key, value)));
+    const failure = results.find((result) => result.status === 'rejected');
+
+    if (failure) {
+      throw failure.reason;
+    }
+  };
+
+  let canRefreshStTestHistory = false;
+  let historyRequest: {
+    hasOperateTree: boolean;
+    isStandardCustomContext: boolean;
+    folders: readonly vscode.WorkspaceFolder[];
+  } | undefined;
+
+  const refreshStTestHistory = coalesceRefresh(async () => {
+    const request = historyRequest;
+
+    if (!request || disposed) {
+      return;
+    }
+
+    try {
+      const detectedHistoryWorkspaces = await Promise.all(request.folders
+        .map(async (folder) => {
+          const root = folder.uri.fsPath;
+          // Cascade: workspace `projectType` setting → DB record → detection.
+          let workspaceProjectType = readWorkspaceProjectTypeSetting(folder.uri)
+            ?? getProjectByPath(root)?.project_type;
+
+          if (!workspaceProjectType) {
+            try {
+              workspaceProjectType = (await OperatorProjectDetector.detectOperatorProject(root)).projectType;
+            }
+            catch {
+              workspaceProjectType = undefined;
+            }
+          }
+
+          return isStandardCustomProjectType(workspaceProjectType)
+            && fs.existsSync(getDevtoolConfigPath(root))
+            ? {
+              root,
+              name: folder.name,
+            }
+            : undefined;
+        }));
+
+      if (disposed || request !== historyRequest) {
+        return;
+      }
+
+      stTestHistoryWorkspaces = detectedHistoryWorkspaces
+        .filter((workspace): workspace is { root: string;
+          name: string } => workspace !== undefined);
+
+      const showHistory = shouldShowStTestHistoryView({
+        hasOperateTree: request.hasOperateTree,
+        isStandardCustomContext: request.isStandardCustomContext,
+        historyWorkspaceCount: stTestHistoryWorkspaces.length,
+      });
+
+      if (showHistory) {
+        stTestRunHistoryTreeProvider.refresh();
+      }
+      else {
+        stTestRunHistoryTreeProvider.clear();
+      }
+
+      // The caller runs this in the background, but writes for this key stay ordered.
+      await publishContext(stTestHistoryVisibilityKey, showHistory);
+    }
+    catch (error) {
+      console.warn('[refreshStTestHistory] failed:', error);
+    }
+  });
+
   let isRefreshingSidebarContexts = false;
   let hasPendingSidebarRefresh = false;
 
@@ -476,78 +572,39 @@ export async function activate(context: vscode.ExtensionContext) {
           projectTypeSupported,
         });
 
-        await vscode.commands.executeCommand('setContext', contextKey('hasDevtoolConfig'), effectiveHasDevtoolConfig);
-        await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.showHomeTree`, !effectiveHasDevtoolConfig);
-        await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.showOperateTree`, effectiveHasDevtoolConfig);
-        const detectedHistoryWorkspaces = await Promise.all((vscode.workspace.workspaceFolders ?? [])
-          .map(async (folder) => {
-            const root = folder.uri.fsPath;
-            // Cascade: workspace `projectType` setting → DB record → detection.
-            let workspaceProjectType = readWorkspaceProjectTypeSetting(folder.uri)
-              ?? getProjectByPath(root)?.project_type;
-
-            if (!workspaceProjectType) {
-              try {
-                workspaceProjectType = (await OperatorProjectDetector.detectOperatorProject(root)).projectType;
-              }
-              catch {
-                workspaceProjectType = undefined;
-              }
-            }
-
-            return isStandardCustomProjectType(workspaceProjectType)
-              && fs.existsSync(getDevtoolConfigPath(root))
-              ? {
-                root,
-                name: folder.name,
-              }
-              : undefined;
-          }));
-
-        stTestHistoryWorkspaces = detectedHistoryWorkspaces
-          .filter((workspace): workspace is { root: string;
-            name: string } => workspace !== undefined);
-
         const {
           showOperatorSearch, showOperatorProjects,
         } = await operateTreeProvider.refreshState(effectiveHasDevtoolConfig);
 
         // Keep both tree views in sync.
         await operatorProjectsTreeProvider.refreshState(effectiveHasDevtoolConfig);
-        const showStTestHistory = shouldShowStTestHistoryView({
+
+        // The project list keeps its own multi-operator condition. Its writes
+        // run in the background and the publisher keeps the latest desired value.
+        void publishContext(contextKey('showOperatorProjects'), showOperatorProjects)
+          .catch((error) => console.warn('[publishOperatorProjectsVisibility] failed:', error));
+
+        await publishSidebarContexts({
+          [contextKey('hasDevtoolConfig')]: effectiveHasDevtoolConfig,
+          [contextKey('showHomeTree')]: !effectiveHasDevtoolConfig,
+          [contextKey('showOperateTree')]: effectiveHasDevtoolConfig,
+          [`${CONTEXT_PREFIX}.showOperatorSearch`]: showOperatorSearch,
+          [`${CONTEXT_PREFIX}.operatorProjectsSearchActive`]: operatorProjectsTreeProvider.getSearchKeyword()
+            .trim().length > 0,
+          [`${CONTEXT_PREFIX}.allOperatorsSelected`]: operatorProjectsTreeProvider.getAllOperatorsSelected(),
+        });
+        homeTreeProvider.refresh();
+
+        historyRequest = {
           hasOperateTree: effectiveHasDevtoolConfig,
           isStandardCustomContext: operateTreeProvider.isStandardCustomContext(),
-          historyWorkspaceCount: stTestHistoryWorkspaces.length,
-        });
+          folders: vscode.workspace.workspaceFolders ?? [],
+        };
 
-        await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.showStTestHistory`, showStTestHistory);
-
-        if (showStTestHistory) {
-          stTestRunHistoryTreeProvider.refresh();
-        }
-        else {
-          stTestRunHistoryTreeProvider.clear();
+        if (canRefreshStTestHistory) {
+          void refreshStTestHistory();
         }
 
-        await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.showOperatorSearch`, showOperatorSearch);
-        await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.showOperatorProjects`, showOperatorProjects);
-        await vscode.commands.executeCommand(
-          'setContext',
-          `${CONTEXT_PREFIX}.operatorProjectsSearchActive`,
-          operatorProjectsTreeProvider.getSearchKeyword()
-            .trim().length > 0,
-        );
-        await vscode.commands.executeCommand(
-          'setContext',
-          `${CONTEXT_PREFIX}.allOperatorsSelected`,
-          operatorProjectsTreeProvider.getAllOperatorsSelected(),
-        );
-        await vscode.commands.executeCommand(
-          'setContext',
-          `${CONTEXT_PREFIX}.preparedAllSelected`,
-          operatorProjectsTreeProvider.getPreparedAllSelected(),
-        );
-        homeTreeProvider.refresh();
         logDebug('refreshSidebarContexts:passComplete', {
           hasPendingSidebarRefresh,
           hasDevtoolConfig,
@@ -587,37 +644,51 @@ export async function activate(context: vscode.ExtensionContext) {
     npuDebug: 'npuDebug',
   };
 
-  const syncNativeQueueState = async () => {
+  const syncNativeQueueState = coalesceRefresh(async () => {
+    if (disposed) {
+      return;
+    }
+
+    const stopAllKey = `${CONTEXT_PREFIX}.operatorActionQueueStopAllVisible`;
+    let showStopAll = false;
+
     try {
       const { items } = await dispatchGetOperatorActionQueueStatus();
 
-      await vscode.commands.executeCommand(
-        'setContext',
-        `${CONTEXT_PREFIX}.operatorActionQueueStopAllVisible`,
-        await isFlowStopAllVisible(),
-      );
+      if (disposed) {
+        return;
+      }
+
+      showStopAll = shouldShowCompileRunStopAll() || items.length >= 2;
       const states: Partial<Record<'sanitizer' | 'onboard' | 'simulation' | 'utTest' | 'stTest' | 'dumpTensor', 'queued' | 'running' | 'cancel_failed'>> = {};
 
       items.forEach((item) => {
         const nodeId = queueActionToNodeId[item.actionType];
 
-        if (!nodeId) {
-          return;
+        if (nodeId) {
+          states[nodeId] = item.internalState;
         }
-
-        states[nodeId] = item.internalState;
       });
       operateTreeProvider.setQueuedFlowStates(states);
     }
     catch (error) {
       console.warn('[syncNativeQueueState] failed:', error);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.operatorActionQueueStopAllVisible`, false);
     }
-  };
+
+    if (disposed || getPublishedValue(stopAllKey) === showStopAll) {
+      return;
+    }
+
+    try {
+      logDebug('syncNativeQueueState:stopAllVisibilityChanged', { showStopAll });
+      await publishContext(stopAllKey, showStopAll);
+    }
+    catch (error) {
+      console.warn('[syncNativeQueueState] could not update stop-all visibility:', error);
+    }
+  });
 
   registerSidebarContextsRefresh(refreshSidebarContexts);
-
-  await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.npuHardwareAvailable`, true);
 
   const checkNpuEnvironment = async (): Promise<boolean> => {
     const available = await startNpuHardwareProbe();
@@ -643,29 +714,6 @@ export async function activate(context: vscode.ExtensionContext) {
   for (const folder of vscode.workspace.workspaceFolders ?? []) {
     await importLegacyWorkspaceState(pluginVersion, { targetProjectPath: folder.uri.fsPath });
   }
-
-  await refreshSidebarContexts();
-  await syncNativeQueueState();
-
-  const queueStatusTimer = setInterval(() => {
-    void syncNativeQueueState();
-  }, 1000);
-
-  context.subscriptions.push({ dispose: () => clearInterval(queueStatusTimer) });
-
-  context.subscriptions.push({
-    dispose: subscribeCompileRunGateUiState((state) => {
-      operateTreeProvider.setCompileRunGateUiState(state);
-      void syncNativeQueueState();
-    }),
-  });
-
-  context.subscriptions.push({
-    dispose: registerFlowPreemptListener(() => {
-      operateTreeProvider.clearFlowExecutionState();
-      void syncNativeQueueState();
-    }),
-  });
 
   const watchColorThemeChange = vscode.window.onDidChangeActiveColorTheme(async () => {
     logDebug('event:onDidChangeActiveColorTheme');
@@ -821,7 +869,7 @@ export async function activate(context: vscode.ExtensionContext) {
   stTestRunHistoryTreeProvider.setTreeView(stTestHistoryTreeView);
 
   operateTreeProvider.setPerformanceResultsTreeView(performanceResultsTreeView);
-  context.subscriptions.push(performanceResultsTreeView.onDidChangeSelection(async (event) => {
+  context.subscriptions.push(performanceResultsTreeView.onDidChangeSelection((event) => {
     const node = event.selection[0];
 
     if (!node) {
@@ -834,7 +882,7 @@ export async function activate(context: vscode.ExtensionContext) {
       return;
     }
 
-    await applyPerformanceReportSelection(operateTreeProvider, reportKey);
+    operateTreeProvider.selectPerformanceReport(reportKey);
   }));
   const dumpTensorResultsPanelProvider: vscode.TreeDataProvider<OperateNode> = {
     onDidChangeTreeData: operateTreeProvider.onDidChangeDumpTensorTreeData,
@@ -878,19 +926,37 @@ export async function activate(context: vscode.ExtensionContext) {
     operatorProjectsTreeView,
     toggleOpsOperateCommand,
   );
-  await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerDuplicatesHidden`, operateTreeProvider.isSanitizerHideDuplicatesEnabled());
-  await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerMarkedOnly`, operateTreeProvider.isSanitizerMarkedOnlyEnabled());
-  await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceMarkedOnly`, operateTreeProvider.isPerformanceMarkedOnlyEnabled());
-  await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceReportSelected`, false);
-  await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceSelectedReportMarked`, false);
-  await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.dumpTensorMarkedOnly`, operateTreeProvider.isDumpTensorMarkedOnlyEnabled());
-  await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.dumpTensorComparing`, operateTreeProvider.isDumpTensorCompareModeEnabled());
-  await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, operateTreeProvider.getSanitizerResultsGroupBy());
-  await vscode.commands.executeCommand(
-    'setContext',
-    `${CONTEXT_PREFIX}.sanitizerAiFixAvailable`,
-    await msAgentBridgeService.isMsAgentIntegrationAvailable(),
-  );
+  await refreshSidebarContexts();
+  void syncNativeQueueState();
+
+  const queueStatusTimer = setInterval(() => {
+    void syncNativeQueueState();
+  }, 1000);
+
+  context.subscriptions.push({ dispose: () => clearInterval(queueStatusTimer) });
+
+  context.subscriptions.push({
+    dispose: subscribeCompileRunGateUiState((state) => {
+      operateTreeProvider.setCompileRunGateUiState(state);
+      void syncNativeQueueState();
+    }),
+  });
+
+  context.subscriptions.push({
+    dispose: registerFlowPreemptListener(() => {
+      operateTreeProvider.clearFlowExecutionState();
+      void syncNativeQueueState();
+    }),
+  });
+
+  await Promise.all([
+    publishContext(`${CONTEXT_PREFIX}.sanitizerDuplicatesHidden`, operateTreeProvider.isSanitizerHideDuplicatesEnabled()),
+    publishContext(`${CONTEXT_PREFIX}.sanitizerMarkedOnly`, operateTreeProvider.isSanitizerMarkedOnlyEnabled()),
+    publishContext(`${CONTEXT_PREFIX}.performanceMarkedOnly`, operateTreeProvider.isPerformanceMarkedOnlyEnabled()),
+    publishContext(`${CONTEXT_PREFIX}.dumpTensorMarkedOnly`, operateTreeProvider.isDumpTensorMarkedOnlyEnabled()),
+    publishContext(`${CONTEXT_PREFIX}.dumpTensorComparing`, operateTreeProvider.isDumpTensorCompareModeEnabled()),
+    publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, operateTreeProvider.getSanitizerResultsGroupBy()),
+  ]);
   // Load sanitizer report tree data only after Actions/Operators views are initialized.
 
   const sidebarProjectConfigCommand = vscode.commands.registerCommand(
@@ -1389,7 +1455,7 @@ export async function activate(context: vscode.ExtensionContext) {
       const reportId = report.id;
 
       await operateTreeProvider.toggleSanitizerReportMark(reportId);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerMarkedOnly`, operateTreeProvider.isSanitizerMarkedOnlyEnabled());
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerMarkedOnly`, operateTreeProvider.isSanitizerMarkedOnlyEnabled());
     },
   );
   const sidebarSanitizerReportMarkCommand = vscode.commands.registerCommand(
@@ -1416,7 +1482,7 @@ export async function activate(context: vscode.ExtensionContext) {
       }
 
       await operateTreeProvider.toggleSanitizerReportMark(report.id);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerMarkedOnly`, operateTreeProvider.isSanitizerMarkedOnlyEnabled());
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerMarkedOnly`, operateTreeProvider.isSanitizerMarkedOnlyEnabled());
     },
   );
   const sidebarSanitizerReportUnmarkCommand = vscode.commands.registerCommand(
@@ -1443,7 +1509,7 @@ export async function activate(context: vscode.ExtensionContext) {
       }
 
       await operateTreeProvider.toggleSanitizerReportMark(report.id);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerMarkedOnly`, operateTreeProvider.isSanitizerMarkedOnlyEnabled());
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerMarkedOnly`, operateTreeProvider.isSanitizerMarkedOnlyEnabled());
     },
   );
   const sidebarSanitizerReportSortTimeCommand = vscode.commands.registerCommand(
@@ -1456,14 +1522,14 @@ export async function activate(context: vscode.ExtensionContext) {
     COMMAND_SIDEBAR_SANITIZER_REPORT_FILTER_MARKED,
     async () => {
       operateTreeProvider.setSanitizerMarkedOnly(true);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerMarkedOnly`, true);
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerMarkedOnly`, true);
     },
   );
   const sidebarSanitizerReportShowAllCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_SANITIZER_REPORT_SHOW_ALL,
     async () => {
       operateTreeProvider.setSanitizerMarkedOnly(false);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerMarkedOnly`, false);
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerMarkedOnly`, false);
     },
   );
   const sidebarSanitizerReportAddCommand = vscode.commands.registerCommand(
@@ -1536,70 +1602,70 @@ export async function activate(context: vscode.ExtensionContext) {
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_CLASS,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('class');
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'class');
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'class');
     },
   );
   const sidebarSanitizerResultsGroupByClassActiveCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_CLASS_ACTIVE,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('class');
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'class');
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'class');
     },
   );
   const sidebarSanitizerResultsGroupBySeverityCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_SEVERITY,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('severity');
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'severity');
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'severity');
     },
   );
   const sidebarSanitizerResultsGroupBySeverityActiveCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_SEVERITY_ACTIVE,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('severity');
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'severity');
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'severity');
     },
   );
   const sidebarSanitizerResultsGroupByTypeCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_TYPE,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('type');
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'type');
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'type');
     },
   );
   const sidebarSanitizerResultsGroupByTypeActiveCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_TYPE_ACTIVE,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('type');
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'type');
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'type');
     },
   );
   const sidebarSanitizerResultsGroupByFileCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_FILE,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('file');
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'file');
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'file');
     },
   );
   const sidebarSanitizerResultsGroupByFileActiveCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_FILE_ACTIVE,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('file');
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'file');
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'file');
     },
   );
   const sidebarSanitizerResultsHideDuplicatesCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_HIDE_DUPLICATES,
     async () => {
       operateTreeProvider.setSanitizerHideDuplicates(true);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerDuplicatesHidden`, true);
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerDuplicatesHidden`, true);
     },
   );
   const sidebarSanitizerResultsShowDuplicatesCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_SHOW_DUPLICATES,
     async () => {
       operateTreeProvider.setSanitizerHideDuplicates(false);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.sanitizerDuplicatesHidden`, false);
+      await publishContext(`${CONTEXT_PREFIX}.sanitizerDuplicatesHidden`, false);
     },
   );
   const sidebarSanitizerResultsOpenGroupFileCommand = vscode.commands.registerCommand(
@@ -1741,8 +1807,8 @@ export async function activate(context: vscode.ExtensionContext) {
   );
   const sidebarPerformanceReportSelectCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_PERFORMANCE_REPORT_SELECT,
-    async (reportKey: string) => {
-      await applyPerformanceReportSelection(operateTreeProvider, reportKey);
+    (reportKey: string) => {
+      operateTreeProvider.selectPerformanceReport(reportKey);
     },
   );
   const sidebarPerformanceReportCopyPathCommand = vscode.commands.registerCommand(
@@ -1797,10 +1863,7 @@ export async function activate(context: vscode.ExtensionContext) {
       }
 
       await operateTreeProvider.togglePerformanceReportMark(reportKey);
-      const selected = operateTreeProvider.getSelectedPerformanceReport();
 
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceMarkedOnly`, operateTreeProvider.isPerformanceMarkedOnlyEnabled());
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceSelectedReportMarked`, Boolean(selected?.marked));
     },
   );
   const sidebarPerformanceReportUnmarkCommand = vscode.commands.registerCommand(
@@ -1823,10 +1886,7 @@ export async function activate(context: vscode.ExtensionContext) {
       }
 
       await operateTreeProvider.togglePerformanceReportMark(reportKey);
-      const selected = operateTreeProvider.getSelectedPerformanceReport();
 
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceMarkedOnly`, operateTreeProvider.isPerformanceMarkedOnlyEnabled());
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceSelectedReportMarked`, Boolean(selected?.marked));
     },
   );
   const sidebarPerformanceReportSortTimeCommand = vscode.commands.registerCommand(
@@ -1839,14 +1899,14 @@ export async function activate(context: vscode.ExtensionContext) {
     COMMAND_SIDEBAR_PERFORMANCE_REPORT_FILTER_MARKED,
     async () => {
       operateTreeProvider.setPerformanceMarkedOnly(true);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceMarkedOnly`, true);
+      await publishContext(`${CONTEXT_PREFIX}.performanceMarkedOnly`, true);
     },
   );
   const sidebarPerformanceReportShowAllCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_PERFORMANCE_REPORT_SHOW_ALL,
     async () => {
       operateTreeProvider.setPerformanceMarkedOnly(false);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.performanceMarkedOnly`, false);
+      await publishContext(`${CONTEXT_PREFIX}.performanceMarkedOnly`, false);
     },
   );
   const sidebarPerformanceFileOpenCommand = vscode.commands.registerCommand(
@@ -1908,7 +1968,6 @@ export async function activate(context: vscode.ExtensionContext) {
       }
 
       await operateTreeProvider.toggleDumpTensorReportMark(reportKey);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.dumpTensorMarkedOnly`, operateTreeProvider.isDumpTensorMarkedOnlyEnabled());
     },
   );
   const sidebarDumpTensorReportUnmarkCommand = vscode.commands.registerCommand(
@@ -1930,7 +1989,6 @@ export async function activate(context: vscode.ExtensionContext) {
       }
 
       await operateTreeProvider.toggleDumpTensorReportMark(reportKey);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.dumpTensorMarkedOnly`, operateTreeProvider.isDumpTensorMarkedOnlyEnabled());
     },
   );
   const sidebarDumpTensorReportSortTimeCommand = vscode.commands.registerCommand(
@@ -1943,14 +2001,14 @@ export async function activate(context: vscode.ExtensionContext) {
     COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_FILTER_MARKED,
     async () => {
       operateTreeProvider.setDumpTensorMarkedOnly(true);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.dumpTensorMarkedOnly`, true);
+      await publishContext(`${CONTEXT_PREFIX}.dumpTensorMarkedOnly`, true);
     },
   );
   const sidebarDumpTensorReportShowAllCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_SHOW_ALL,
     async () => {
       operateTreeProvider.setDumpTensorMarkedOnly(false);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.dumpTensorMarkedOnly`, false);
+      await publishContext(`${CONTEXT_PREFIX}.dumpTensorMarkedOnly`, false);
     },
   );
   const sidebarDumpTensorFileOpenCommand = vscode.commands.registerCommand(
@@ -1981,22 +2039,21 @@ export async function activate(context: vscode.ExtensionContext) {
       }
 
       operateTreeProvider.beginDumpTensorCompareWithFile(resolved.filePath);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.dumpTensorComparing`, true);
+      await publishContext(`${CONTEXT_PREFIX}.dumpTensorComparing`, true);
     },
   );
   const sidebarDumpTensorCompareCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_DUMP_TENSOR_COMPARE,
     async () => {
       operateTreeProvider.setDumpTensorCompareMode(true);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.dumpTensorComparing`, true);
+      await publishContext(`${CONTEXT_PREFIX}.dumpTensorComparing`, true);
     },
   );
   const sidebarDumpTensorCompareStartCommand = vscode.commands.registerCommand(
     COMMAND_SIDEBAR_DUMP_TENSOR_COMPARE_START,
     async () => {
       await operateTreeProvider.startDumpTensorCompare();
-      await vscode.commands.executeCommand(
-        'setContext',
+      await publishContext(
         `${CONTEXT_PREFIX}.dumpTensorComparing`,
         operateTreeProvider.isDumpTensorCompareModeEnabled(),
       );
@@ -2006,7 +2063,7 @@ export async function activate(context: vscode.ExtensionContext) {
     COMMAND_SIDEBAR_DUMP_TENSOR_COMPARE_CANCEL,
     async () => {
       operateTreeProvider.setDumpTensorCompareMode(false);
-      await vscode.commands.executeCommand('setContext', `${CONTEXT_PREFIX}.dumpTensorComparing`, false);
+      await publishContext(`${CONTEXT_PREFIX}.dumpTensorComparing`, false);
     },
   );
   const sidebarSelectOperatorsCommand = vscode.commands.registerCommand(
@@ -2420,8 +2477,6 @@ export async function activate(context: vscode.ExtensionContext) {
       // Trigger decoration update after the operation is completed (refresh the involved URI first, then refresh in full to ensure Explorer is redrawn)
       iconTheme.fireDecorationUpdate(uri);
       iconTheme.fireDecorationUpdate();
-
-      await updateContextForUri(uri);
     },
   );
 
@@ -2438,8 +2493,6 @@ export async function activate(context: vscode.ExtensionContext) {
 
       iconTheme.fireDecorationUpdate(uri);
       iconTheme.fireDecorationUpdate();
-
-      await updateContextForUri(uri);
     },
   );
 
@@ -2456,8 +2509,6 @@ export async function activate(context: vscode.ExtensionContext) {
 
       iconTheme.fireDecorationUpdate(uri);
       iconTheme.fireDecorationUpdate();
-
-      await updateContextForUri(uri);
     },
   );
 
@@ -2474,8 +2525,6 @@ export async function activate(context: vscode.ExtensionContext) {
 
       iconTheme.fireDecorationUpdate(uri);
       iconTheme.fireDecorationUpdate();
-
-      await updateContextForUri(uri);
     },
   );
 
@@ -2701,21 +2750,6 @@ export async function activate(context: vscode.ExtensionContext) {
     reportVisualizationSimulationCommand,
     reportVisualizationPerformanceCommand,
   );
-
-  // Initialize context variables
-  await vscode.commands.executeCommand('setContext', contextKey('operatorProjectMarked'), false);
-  await vscode.commands.executeCommand('setContext', contextKey('multiOperatorProjectMarked'), false);
-  await vscode.commands.executeCommand('setContext', contextKey('operatorProjectType'), '');
-
-  // Note: Due to VSCode API limitations, context variables cannot be updated before the menu is displayed.
-  // The menu's when condition is evaluated when the menu is displayed, at which point the context variables may not be up to date.
-  // Solution: Check the status when the command is executed, and return silently if it is not of the corresponding type.
-  // In this way, even if the menu is displayed, no wrong operation will be performed.
-
-  // Monitor resource manager selection changes and dynamically update context variables
-  // Note: VSCode does not have a direct API to listen for resource manager selection changes
-  // We do this by updating the context variables before the command is executed
-  // But a better way is to use onDidChangeTreeData or other ways
 
   // Register a CSV editor provider
   const csvEditorProvider = new CsvEditorProvider();
@@ -2949,6 +2983,13 @@ export async function activate(context: vscode.ExtensionContext) {
 
   console.log('Activate', vscode.workspace.workspaceFolders);
   console.log('🧠 MindStudio plugin loader activated.');
+  canRefreshStTestHistory = true;
+  void refreshStTestHistory();
+  // AI Fix only controls an optional menu. Probe and publish after commands
+  // are registered so a slow command response does not hold up activation.
+  void msAgentBridgeService.isMsAgentIntegrationAvailable()
+    .then((available) => publishContext(contextKey('sanitizerAiFixAvailable'), available))
+    .catch((error) => console.warn('[sanitizerAiFixAvailable] failed:', error));
   startPostActivateBootstrap({
     context,
     operateTreeProvider,

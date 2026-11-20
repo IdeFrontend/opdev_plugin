@@ -254,7 +254,6 @@ jest.mock('@plugin/class/operate-tree-provider', () => {
     hasMultipleOperators = jest.fn(() => false);
     getSearchKeyword = jest.fn(() => '');
     getAllOperatorsSelected = jest.fn(() => false);
-    getPreparedAllSelected = jest.fn(() => false);
     setQueuedFlowStates = jest.fn();
     setCompileRunGateUiState = jest.fn();
     clearFlowExecutionState = jest.fn();
@@ -442,11 +441,6 @@ jest.mock('@plugin/domain/services/operator-project-detector', () => ({ Operator
 
 jest.mock('@plugin/service/folder-context-menu-service', () => ({
   FolderContextMenuService: {
-    checkIsOperatorProject: jest.fn(async () => ({
-      isOperatorProject: true,
-      isMultiProject: false,
-      projectType: 'cann',
-    })),
     markAsOperatorProject: jest.fn(async () => undefined),
     markAsMultiOperatorProject: jest.fn(async () => undefined),
     unmarkAsOperatorProject: jest.fn(async () => undefined),
@@ -510,7 +504,7 @@ jest.mock('@plugin/helpers/task-method-dispatch', () => ({
   dispatchStopAllFlowActions: jest.fn(async () => undefined),
   dispatchStopCompileRunFlow: jest.fn(async () => true),
   dispatchStopTask: jest.fn(async () => undefined),
-  isFlowStopAllVisible: jest.fn(async () => false),
+  shouldShowCompileRunStopAll: jest.fn(() => false),
   registerFlowPreemptListener: jest.fn((cb: ()=> void) => {
     mockFlowPreemptHandlers.push(cb);
 
@@ -596,7 +590,6 @@ type MockOperateTreeProviderShape = {
   hasMultipleOperators: jest.Mock;
   getSearchKeyword: jest.Mock;
   getAllOperatorsSelected: jest.Mock;
-  getPreparedAllSelected: jest.Mock;
   setQueuedFlowStates: jest.Mock;
   setCompileRunGateUiState: jest.Mock;
   clearFlowExecutionState: jest.Mock;
@@ -773,15 +766,10 @@ describe('extension activation', () => {
     (sanitizerService.captureActiveFileTargetForOptionsPanel as jest.Mock).mockResolvedValue(true);
     (buildService.captureActiveFileTargetForOptionsPanel as jest.Mock).mockResolvedValue(true);
     (taskDispatch.dispatchGetOperatorActionQueueStatus as jest.Mock).mockResolvedValue({ items: [] });
-    (taskDispatch.isFlowStopAllVisible as jest.Mock).mockResolvedValue(false);
+    (taskDispatch.shouldShowCompileRunStopAll as jest.Mock).mockReturnValue(false);
     (OperatorProjectDetector.detectOperatorProject as jest.Mock).mockResolvedValue({ projectType: undefined });
     (OperatorPluginRegistry.isProjectTypeSupported as jest.Mock).mockReturnValue(true);
     (insightService.initializeInsight as jest.Mock).mockResolvedValue(undefined);
-    (FolderContextMenuService.checkIsOperatorProject as jest.Mock).mockResolvedValue({
-      isOperatorProject: true,
-      isMultiProject: false,
-      projectType: 'cann',
-    });
     (vscode.window.showOpenDialog as jest.Mock).mockResolvedValue(undefined);
     (vscode.window.showInputBox as jest.Mock).mockResolvedValue(undefined);
     (vscode.window.showQuickPick as jest.Mock).mockResolvedValue(undefined);
@@ -802,6 +790,7 @@ describe('extension activation', () => {
 
   const activateWith = async (): Promise<void> => {
     await activate(context as unknown as vscode.ExtensionContext);
+    await flushPromises();
   };
 
   it('boots the activation pipeline in order', async () => {
@@ -890,26 +879,24 @@ describe('extension activation', () => {
   });
 
   it('refreshes sidebar contexts without a devtool config on activation', async () => {
+    (msAgentBridgeService.isMsAgentIntegrationAvailable as jest.Mock).mockResolvedValue(false);
     await activateWith();
 
-    expect(vscode.commands.executeCommand)
-      .toHaveBeenCalledWith(
-        'setContext',
-        contextKey('hasDevtoolConfig'),
-        false,
-      );
-    expect(vscode.commands.executeCommand)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.showHomeTree`,
-        true,
-      );
-    expect(vscode.commands.executeCommand)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.showOperateTree`,
-        false,
-      );
+    const commands = vscode.commands.executeCommand as jest.Mock;
+
+    expect(commands.mock.calls.filter(([command]) => command === 'setContext'))
+      .toEqual([
+        [
+          'setContext',
+          contextKey('showHomeTree'),
+          true,
+        ],
+        [
+          'setContext',
+          contextKey('sanitizerResultsGroupBy'),
+          'type',
+        ],
+      ]);
     expect(flowProvider().refreshState)
       .toHaveBeenCalledWith(false);
     expect(operatorProjectsProvider().refreshState)
@@ -947,6 +934,53 @@ describe('extension activation', () => {
       .toHaveBeenCalled();
   });
 
+  it('activates while the ST history and AI Fix context writes are pending', async () => {
+    (configService.checkDevtoolConfig as jest.Mock).mockResolvedValue(true);
+    (homeMethods.getProjectType as jest.Mock).mockResolvedValue({ projectType: 'standard-custom' });
+    (readWorkspaceProjectTypeSetting as jest.Mock).mockReturnValue('standard-custom');
+    fs.mkdirSync(path.join(tmpRoot, '.vscode'), { recursive: true });
+    fs.writeFileSync(path.join(tmpRoot, '.vscode', 'devtool_config.json'), '{}');
+    const commands = vscode.commands.executeCommand as jest.Mock;
+    const execute = commands.getMockImplementation()!;
+    let finishHistoryWrite!: ()=> void;
+    let historyPreparedAtWrite = false;
+    const historyWrite = new Promise<void>((resolve) => {
+      finishHistoryWrite = resolve;
+    });
+
+    commands.mockImplementation((command, key, ...args) => {
+      if (command === 'setContext' && key === `${CONTEXT_PREFIX}.showStTestHistory`) {
+        historyPreparedAtWrite = StTestHistoryProviderMock.instances[0].refresh.mock.calls.length > 0;
+
+        return historyWrite;
+      }
+
+      if (command === 'setContext' && key === contextKey('sanitizerAiFixAvailable')) {
+        return historyWrite;
+      }
+
+      return execute(command, key, ...args);
+    });
+
+    try {
+      await activateWith();
+
+      expect(commands)
+        .toHaveBeenCalledWith('setContext', contextKey('showOperateTree'), true);
+      expect(commands)
+        .toHaveBeenCalledWith('setContext', `${CONTEXT_PREFIX}.showStTestHistory`, true);
+      expect(commands)
+        .toHaveBeenCalledWith('setContext', contextKey('sanitizerAiFixAvailable'), true);
+      expect(historyPreparedAtWrite)
+        .toBe(true);
+    }
+    finally {
+      finishHistoryWrite();
+      commands.mockImplementation(execute);
+      await flushPromises();
+    }
+  });
+
   it('treats an unsupported project type as no devtool config', async () => {
     (configService.checkDevtoolConfig as jest.Mock).mockResolvedValue(true);
     (homeMethods.getProjectType as jest.Mock).mockResolvedValue({ projectType: 'pyasc' });
@@ -954,12 +988,8 @@ describe('extension activation', () => {
 
     await activateWith();
 
-    expect(vscode.commands.executeCommand)
-      .toHaveBeenCalledWith(
-        'setContext',
-        contextKey('hasDevtoolConfig'),
-        false,
-      );
+    expect(flowProvider().refreshState)
+      .toHaveBeenCalledWith(false);
   });
 
   it('falls back to the operator project detector for workspace type', async () => {
@@ -989,13 +1019,50 @@ describe('extension activation', () => {
     await activateWith();
 
     expect(vscode.commands.executeCommand)
-      .toHaveBeenCalledWith(
+      .not.toHaveBeenCalledWith(
         'setContext',
         `${CONTEXT_PREFIX}.showStTestHistory`,
         false,
       );
     expect(StTestHistoryProviderMock.instances[0].clear)
       .toHaveBeenCalled();
+  });
+
+  it('skips the initial hidden ST history state and writes each visibility change once', async () => {
+    await activateWith();
+    const commands = vscode.commands.executeCommand as jest.Mock;
+    const historyKey = contextKey('showStTestHistory');
+    const historyWrites = () => commands.mock.calls
+      .filter(([
+        command,
+        key,
+      ]) => command === 'setContext' && key === historyKey)
+      .map((call) => call[2]);
+
+    expect(historyWrites())
+      .toEqual([]);
+
+    (configService.checkDevtoolConfig as jest.Mock).mockResolvedValue(true);
+    flowProvider().isStandardCustomContext.mockReturnValue(true);
+    await refreshSidebar()();
+    await jest.advanceTimersByTimeAsync(0);
+    await refreshSidebar()();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(historyWrites())
+      .toEqual([true]);
+
+    (configService.checkDevtoolConfig as jest.Mock).mockResolvedValue(false);
+    await refreshSidebar()();
+    await jest.advanceTimersByTimeAsync(0);
+    await refreshSidebar()();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(historyWrites())
+      .toEqual([
+        true,
+        false,
+      ]);
   });
 
   it('publishes the operator search and selection contexts', async () => {
@@ -1009,7 +1076,6 @@ describe('extension activation', () => {
     });
     operatorProjectsProvider().getSearchKeyword.mockReturnValue('kernel');
     operatorProjectsProvider().getAllOperatorsSelected.mockReturnValue(true);
-    operatorProjectsProvider().getPreparedAllSelected.mockReturnValue(true);
     await refreshSidebar()();
 
     expect(vscode.commands.executeCommand)
@@ -1030,17 +1096,88 @@ describe('extension activation', () => {
         `${CONTEXT_PREFIX}.allOperatorsSelected`,
         true,
       );
-    expect(vscode.commands.executeCommand)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.preparedAllSelected`,
-        true,
-      );
+
+  });
+
+  it('refreshes the sidebar while a project visibility write is pending and then publishes the latest value', async () => {
+    await activateWith();
+    const commands = vscode.commands.executeCommand as jest.Mock;
+    const execute = commands.getMockImplementation()!;
+    const projectsKey = contextKey('showOperatorProjects');
+    let finishShowProjects!: ()=> void;
+    const showProjects = new Promise<void>((resolve) => {
+      finishShowProjects = resolve;
+    });
+    const visibilityWrites = () => commands.mock.calls
+      .filter(([
+        command,
+        key,
+      ]) => command === 'setContext' && key === projectsKey)
+      .map((call) => call[2]);
+
+    commands.mockImplementation((command, key, ...args) => {
+      if (command === 'setContext' && key === projectsKey && args[0] === true) {
+        return showProjects;
+      }
+
+      return execute(command, key, ...args);
+    });
+
+    try {
+      flowProvider().refreshState.mockResolvedValueOnce({
+        showOperatorSearch: true,
+        showOperatorProjects: true,
+      });
+      await refreshSidebar()();
+
+      flowProvider().refreshState.mockResolvedValueOnce({
+        showOperatorSearch: false,
+        showOperatorProjects: false,
+      });
+      await refreshSidebar()();
+
+      expect(visibilityWrites())
+        .toEqual([true]);
+      expect(operatorProjectsProvider().refreshState)
+        .toHaveBeenCalledTimes(3);
+
+      finishShowProjects();
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(visibilityWrites())
+        .toEqual([
+          true,
+          false,
+        ]);
+    }
+    finally {
+      finishShowProjects();
+      commands.mockImplementation(execute);
+    }
+  });
+
+  it('keeps project list visibility separate from the Actions view', () => {
+    const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../package.json'), 'utf8')) as {
+      contributes: { views: Record<string, Array<{
+        id: string;
+        when?: string;
+      }>> };
+    };
+    const views = Object.values(manifest.contributes.views)
+      .flat();
+
+    expect(views.find((view) => view.id === TREE_VIEW_OPERATOR_PROJECTS)?.when)
+      .toBe(contextKey('showOperatorProjects'));
+    expect(views.find((view) => view.id === TREE_VIEW_OPERATE)?.when)
+      .toBe(contextKey('showOperateTree'));
   });
 
   it('coalesces concurrent sidebar refreshes into two passes', async () => {
     await activateWith();
     const refresh = refreshSidebar();
+    const commands = vscode.commands.executeCommand as jest.Mock;
+
+    commands.mockClear();
     const first = refresh();
     const second = refresh();
 
@@ -1051,6 +1188,8 @@ describe('extension activation', () => {
 
     expect(ConfigService.writeOpDevtoolsDottedSettings)
       .toHaveBeenCalledTimes(2);
+    expect(commands.mock.calls.filter(([command]) => command === 'setContext'))
+      .toEqual([]);
   });
 
   it('syncs the native queue state on the periodic timer', async () => {
@@ -1067,6 +1206,71 @@ describe('extension activation', () => {
       .toHaveBeenCalledTimes(2);
     expect(flowProvider().setQueuedFlowStates)
       .toHaveBeenCalledWith({});
+    const commands = vscode.commands.executeCommand as jest.Mock;
+
+    expect(commands.mock.calls.filter(([
+      command,
+      key,
+    ]) =>
+      command === 'setContext' && key === `${CONTEXT_PREFIX}.operatorActionQueueStopAllVisible`))
+      .toEqual([]);
+  });
+
+  it('coalesces slow queue polls and clears the button when tasks finish', async () => {
+    const queueStatus = taskDispatch.dispatchGetOperatorActionQueueStatus as jest.Mock;
+    let finishQueueRead!: (value: { items: unknown[] })=> void;
+
+    queueStatus.mockReturnValueOnce(new Promise((resolve) => {
+      finishQueueRead = resolve;
+    }));
+    await activateWith();
+
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(queueStatus)
+      .toHaveBeenCalledTimes(1);
+
+    finishQueueRead({
+      items: [
+        {
+          actionType: 'sanitizer',
+          internalState: 'running',
+        },
+        {
+          actionType: 'stTest',
+          internalState: 'queued',
+        },
+      ],
+    });
+    await jest.advanceTimersByTimeAsync(0);
+
+    const commands = vscode.commands.executeCommand as jest.Mock;
+    const stopAllKey = `${CONTEXT_PREFIX}.operatorActionQueueStopAllVisible`;
+
+    expect(queueStatus)
+      .toHaveBeenCalledTimes(2);
+    expect(commands.mock.calls.filter(([
+      command,
+      key,
+    ]) => command === 'setContext' && key === stopAllKey))
+      .toEqual([
+        [
+          'setContext',
+          stopAllKey,
+          true,
+        ],
+        [
+          'setContext',
+          stopAllKey,
+          false,
+        ],
+      ]);
+    expect(flowProvider().setQueuedFlowStates)
+      .toHaveBeenNthCalledWith(1, {
+        sanitizer: 'running',
+        stTest: 'queued',
+      });
+    expect(flowProvider().setQueuedFlowStates)
+      .toHaveBeenLastCalledWith({});
   });
 
   it('maps queued flow states by node id and skips unknown action types', async () => {
@@ -1102,6 +1306,7 @@ describe('extension activation', () => {
     const warnSpy = jest.spyOn(console, 'warn')
       .mockImplementation(() => undefined);
 
+    (taskDispatch.shouldShowCompileRunStopAll as jest.Mock).mockReturnValueOnce(true);
     await activateWith();
     (taskDispatch.dispatchGetOperatorActionQueueStatus as jest.Mock).mockRejectedValueOnce(new Error('queue down'));
 
@@ -1349,12 +1554,6 @@ describe('extension activation', () => {
 
     expect(flowProvider().selectPerformanceReport)
       .toHaveBeenCalledWith('run 1');
-    expect(vscode.commands.executeCommand)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.performanceReportSelected`,
-        false,
-      );
   });
 
   it('skips the selection handler for non-report nodes, empty selections and repeats', async () => {
@@ -1379,15 +1578,9 @@ describe('extension activation', () => {
     expect(flowProvider().selectPerformanceReport).not.toHaveBeenCalled();
   });
 
-  it('registers the initial sanitizer, performance and dump tensor contexts', async () => {
+  it('publishes grouping and the available AI Fix action on activation', async () => {
     await activateWith();
 
-    expect(vscode.commands.executeCommand)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.sanitizerDuplicatesHidden`,
-        false,
-      );
     expect(vscode.commands.executeCommand)
       .toHaveBeenCalledWith(
         'setContext',
@@ -1399,24 +1592,6 @@ describe('extension activation', () => {
         'setContext',
         `${CONTEXT_PREFIX}.sanitizerAiFixAvailable`,
         true,
-      );
-    expect(vscode.commands.executeCommand)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.performanceReportSelected`,
-        false,
-      );
-    expect(vscode.commands.executeCommand)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.dumpTensorMarkedOnly`,
-        false,
-      );
-    expect(vscode.commands.executeCommand)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.dumpTensorComparing`,
-        false,
       );
   });
 
@@ -2653,7 +2828,7 @@ describe('extension activation', () => {
       expect(flowProvider().toggleSanitizerReportMark)
         .toHaveBeenCalledWith(7);
       expect(vscode.commands.executeCommand)
-        .toHaveBeenCalledWith(
+        .not.toHaveBeenCalledWith(
           'setContext',
           `${CONTEXT_PREFIX}.sanitizerMarkedOnly`,
           false,
@@ -2780,6 +2955,7 @@ describe('extension activation', () => {
     it('shows all sanitizer reports', async () => {
       await activateWith();
 
+      await invokeCommand(constants.COMMAND_SIDEBAR_SANITIZER_REPORT_FILTER_MARKED);
       await invokeCommand(constants.COMMAND_SIDEBAR_SANITIZER_REPORT_SHOW_ALL);
 
       expect(flowProvider().setSanitizerMarkedOnly)
@@ -2948,7 +3124,7 @@ describe('extension activation', () => {
   });
 
   describe('sidebar performance report commands', () => {
-    it('selects a performance report and publishes the marked context', async () => {
+    it('selects a performance report by key', async () => {
       await activateWith();
       flowProvider().getSelectedPerformanceReport.mockReturnValue({
         key: 'run-1',
@@ -2959,18 +3135,6 @@ describe('extension activation', () => {
 
       expect(flowProvider().selectPerformanceReport)
         .toHaveBeenCalledWith('run-1');
-      expect(vscode.commands.executeCommand)
-        .toHaveBeenCalledWith(
-          'setContext',
-          `${CONTEXT_PREFIX}.performanceReportSelected`,
-          true,
-        );
-      expect(vscode.commands.executeCommand)
-        .toHaveBeenCalledWith(
-          'setContext',
-          `${CONTEXT_PREFIX}.performanceSelectedReportMarked`,
-          true,
-        );
     });
 
     it('copies a performance report path from a prefixed id', async () => {
@@ -3039,12 +3203,6 @@ describe('extension activation', () => {
 
       expect(flowProvider().togglePerformanceReportMark)
         .toHaveBeenCalledWith('run-1');
-      expect(vscode.commands.executeCommand)
-        .toHaveBeenCalledWith(
-          'setContext',
-          `${CONTEXT_PREFIX}.performanceSelectedReportMarked`,
-          true,
-        );
     });
 
     it('keeps an already-marked performance report unchanged', async () => {
@@ -3161,21 +3319,18 @@ describe('extension activation', () => {
       expect(flowProvider().downloadDumpTensorReport).not.toHaveBeenCalled();
     });
 
-    it('marks an unmarked dump tensor report and publishes the marked context', async () => {
+    it('marks an unmarked dump tensor report without rewriting its filter', async () => {
       await activateWith();
       flowProvider().getDumpTensorReportByKey.mockReturnValue({ marked: false });
-      flowProvider().isDumpTensorMarkedOnlyEnabled.mockReturnValue(true);
+      const commands = vscode.commands.executeCommand as jest.Mock;
+
+      commands.mockClear();
 
       await invokeCommand(constants.COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_MARK, 'run-1');
 
       expect(flowProvider().toggleDumpTensorReportMark)
         .toHaveBeenCalledWith('run-1');
-      expect(vscode.commands.executeCommand)
-        .toHaveBeenCalledWith(
-          'setContext',
-          `${CONTEXT_PREFIX}.dumpTensorMarkedOnly`,
-          true,
-        );
+      expect(commands).not.toHaveBeenCalled();
     });
 
     it('keeps an already-marked dump tensor report unchanged', async () => {
@@ -3217,7 +3372,10 @@ describe('extension activation', () => {
 
     it('filters marked dump tensor reports and shows all of them again', async () => {
       await activateWith();
+      const commands = vscode.commands.executeCommand as jest.Mock;
 
+      commands.mockClear();
+      await invokeCommand(constants.COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_FILTER_MARKED);
       await invokeCommand(constants.COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_FILTER_MARKED);
       await invokeCommand(constants.COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_SHOW_ALL);
 
@@ -3237,6 +3395,8 @@ describe('extension activation', () => {
           `${CONTEXT_PREFIX}.dumpTensorMarkedOnly`,
           false,
         );
+      expect(commands)
+        .toHaveBeenCalledTimes(2);
     });
 
     it('opens a dump tensor file from a tree item id', async () => {
@@ -3348,6 +3508,7 @@ describe('extension activation', () => {
       await activateWith();
       flowProvider().isDumpTensorCompareModeEnabled.mockReturnValue(false);
 
+      await invokeCommand(constants.COMMAND_SIDEBAR_DUMP_TENSOR_COMPARE);
       await invokeCommand(constants.COMMAND_SIDEBAR_DUMP_TENSOR_COMPARE_START);
 
       expect(flowProvider().startDumpTensorCompare)
@@ -3587,7 +3748,7 @@ describe('extension activation', () => {
       expect(FolderContextMenuService.markAsMultiOperatorProject).not.toHaveBeenCalled();
     });
 
-    it('marks a folder as an operator project and refreshes the contexts', async () => {
+    it('marks a folder as an operator project and refreshes its decoration', async () => {
       await activateWith();
       const iconTheme = (OperatorProjectIconTheme.getInstance as jest.Mock).mock.results[0].value as {
         fireDecorationUpdate: jest.Mock;
@@ -3602,70 +3763,16 @@ describe('extension activation', () => {
         .toHaveBeenCalledTimes(2);
       expect(iconTheme.fireDecorationUpdate)
         .toHaveBeenCalledWith(uri);
-      expect(vscode.commands.executeCommand)
-        .toHaveBeenCalledWith(
-          'setContext',
-          contextKey('operatorProjectMarked'),
-          true,
-        );
-      expect(vscode.commands.executeCommand)
-        .toHaveBeenCalledWith(
-          'setContext',
-          contextKey('multiOperatorProjectMarked'),
-          false,
-        );
-      expect(vscode.commands.executeCommand)
-        .toHaveBeenCalledWith(
-          'setContext',
-          contextKey('operatorProjectType'),
-          'cann',
-        );
-    });
-
-    it('publishes an empty operator project type when the check has none', async () => {
-      await activateWith();
-      (FolderContextMenuService.checkIsOperatorProject as jest.Mock).mockResolvedValue({
-        isOperatorProject: false,
-        isMultiProject: false,
-        projectType: '',
-      });
-      const uri = vscode.Uri.file(path.join(tmpRoot, 'op'));
-
-      await invokeCommand(constants.COMMAND_MARK_AS_OPERATOR_PROJECT, uri);
-
-      expect(vscode.commands.executeCommand)
-        .toHaveBeenCalledWith(
-          'setContext',
-          contextKey('operatorProjectType'),
-          '',
-        );
     });
 
     it('marks a folder as a multi-operator project', async () => {
       await activateWith();
-      (FolderContextMenuService.checkIsOperatorProject as jest.Mock).mockResolvedValue({
-        isOperatorProject: true,
-        isMultiProject: true,
-        projectType: 'multi',
-      });
       const uri = vscode.Uri.file(path.join(tmpRoot, 'multi'));
 
       await invokeCommand(constants.COMMAND_MARK_AS_MULTI_OPERATOR_PROJECT, uri);
 
       expect(FolderContextMenuService.markAsMultiOperatorProject)
         .toHaveBeenCalledWith(uri);
-      expect(vscode.commands.executeCommand)
-        .toHaveBeenCalledWith(
-          'setContext',
-          contextKey('operatorProjectMarked'),
-          false,
-        );
-      expect(vscode.commands.executeCommand)
-        .toHaveBeenCalledWith(
-          'setContext',
-          contextKey('multiOperatorProjectMarked'),
-          true,
-        );
     });
 
     it('unmarks a folder as an operator project', async () => {

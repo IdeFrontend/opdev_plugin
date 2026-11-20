@@ -7,10 +7,7 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
-import {
-  CONTEXT_PREFIX,
-  treeItemContextKey,
-} from '@shared/flavor';
+import { treeItemContextKey } from '@shared/flavor';
 
 const mockSetSelectedOperators = jest.fn();
 /** Handlers of the per-row commands the provider registers, keyed by command id. */
@@ -837,8 +834,6 @@ describe('OperateTreeProvider compiled/prepared bulk toggles', () => {
 
   it('reports whether all prepared operators of the type are selected', async () => {
     expect(isPreparedAllSelected.call(provider))
-      .toBe(false);
-    expect(provider.getPreparedAllSelected())
       .toBe(false);
 
     harness.state.selectedOperatorIds = [3];

@@ -432,7 +432,7 @@ describe('refreshState combos', () => {
       .not.toHaveBeenCalled();
   });
 
-  it('keeps the search visible for a standard-custom single-operator scan', async () => {
+  it('keeps the Actions tree without opening the project list for a standard-custom single-operator scan', async () => {
     const provider = createProvider();
     const harness = provider as unknown as StateHarness;
 
@@ -1243,27 +1243,6 @@ describe('performance refresh edge cases', () => {
       .toBe('performance-report:r1');
   });
 
-  it('swallows a rejected context sync via the catch fallback', async () => {
-    const provider = createProvider();
-    const sync = (provider as unknown as {
-      syncPerformanceSelectionContext(): Promise<void>;
-    }).syncPerformanceSelectionContext;
-
-    (vscode.commands.executeCommand as jest.Mock)
-      .mockRejectedValueOnce(new Error('boom'));
-
-    await expect(sync.call(provider))
-      .rejects
-      .toThrow('boom');
-    await new Promise((resolve) => setImmediate(resolve));
-
-    // A follow-up sync still chains on the swallowed promise.
-    (vscode.commands.executeCommand as jest.Mock)
-      .mockResolvedValueOnce(undefined);
-    await expect(sync.call(provider))
-      .resolves
-      .toBeUndefined();
-  });
 });
 
 describe('sort order and selection', () => {

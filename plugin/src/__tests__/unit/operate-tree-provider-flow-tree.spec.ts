@@ -7,10 +7,7 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
-import {
-  CONTEXT_PREFIX,
-  TREE_VIEW_PERFORMANCE_RESULTS,
-} from '@shared/flavor';
+import { TREE_VIEW_PERFORMANCE_RESULTS } from '@shared/flavor';
 
 const mockGetProjectType = jest.fn();
 const mockCheckMultipleOperators = jest.fn();
@@ -1691,7 +1688,7 @@ describe('OperateTreeProvider performance results panel', () => {
       ]);
   });
 
-  it('selects a report and syncs the selection context', async () => {
+  it('selects a report by key', () => {
     const provider = createProvider();
     const harness = provider as unknown as StateHarness;
 
@@ -1702,20 +1699,6 @@ describe('OperateTreeProvider performance results panel', () => {
 
     expect(provider.getSelectedPerformanceReport()?.key)
       .toBe('r1');
-    await new Promise((resolve) => setImmediate(resolve));
-
-    expect(executeCommandMock)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.performanceReportSelected`,
-        true,
-      );
-    expect(executeCommandMock)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.performanceSelectedReportMarked`,
-        false,
-      );
   });
 
   it('returns undefined for an unknown selected report', () => {
@@ -2012,7 +1995,7 @@ describe('OperateTreeProvider performance results panel', () => {
     consoleError.mockRestore();
   });
 
-  it('reveals nothing without a tree view and syncs the context only', async () => {
+  it('updates the selection without revealing when there is no tree view', async () => {
     const provider = createProvider();
     const harness = provider as unknown as StateHarness;
     const reveal = (provider as unknown as {
@@ -2024,12 +2007,9 @@ describe('OperateTreeProvider performance results panel', () => {
 
     await reveal.call(provider, 'r1');
 
-    expect(executeCommandMock)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.performanceReportSelected`,
-        true,
-      );
+    expect(provider.getSelectedPerformanceReport()?.key)
+      .toBe('r1');
+    expect(executeCommandMock).not.toHaveBeenCalled();
   });
 
   it('skips reveal when the report no longer exists', async () => {
@@ -2194,61 +2174,6 @@ describe('OperateTreeProvider performance results panel', () => {
       .toHaveBeenCalled();
   });
 
-  it('stops the reveal when the refresh is superseded while the tree reveals', async () => {
-    const provider = createProvider();
-    const harness = provider as unknown as StateHarness;
-    const executeCommandMock = vscode.commands.executeCommand as jest.MockedFunction<typeof vscode.commands.executeCommand>;
-    const revealGate = deferred<void>();
-    const reveal = jest.fn()
-      .mockReturnValue(revealGate.promise);
-    const revealPerformanceReport = (provider as unknown as {
-      revealPerformanceReport(key: string, revision?: number): Promise<void>;
-    }).revealPerformanceReport;
-
-    harness.state.performance.reports = [record('r1', 1)];
-    provider.setPerformanceResultsTreeView({ reveal } as unknown as vscode.TreeView<OperateNode>);
-
-    const pending = revealPerformanceReport.call(provider, 'r1', 0);
-
-    // Focus is done; supersede the refresh while the tree reveal is in flight.
-    await new Promise((resolve) => setImmediate(resolve));
-    (provider as unknown as { performanceRefreshRevision: number }).performanceRefreshRevision = 1;
-    revealGate.resolve();
-
-    await pending;
-
-    expect(reveal)
-      .toHaveBeenCalledTimes(1);
-    expect(executeCommandMock)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.performanceReportSelected`,
-        true,
-      );
-  });
-
-  it('skips the context sync superseded by a newer sync', async () => {
-    const provider = createProvider();
-    const sync = (provider as unknown as {
-      syncPerformanceSelectionContext(): Promise<void>;
-    }).syncPerformanceSelectionContext;
-
-    const first = sync.call(provider);
-    const second = sync.call(provider);
-
-    await Promise.all([
-      first,
-      second,
-    ]);
-
-    const setContextCalls = (vscode.commands.executeCommand as jest.MockedFunction<typeof vscode.commands.executeCommand>)
-      .mock.calls
-      .filter(([command]) => command === 'setContext');
-
-    // Only the newer sync reaches the context writes; the older one bails out stale.
-    expect(setContextCalls)
-      .toHaveLength(2);
-  });
 });
 
 describe('OperateTreeProvider icon theming', () => {
