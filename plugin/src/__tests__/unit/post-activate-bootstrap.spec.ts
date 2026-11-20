@@ -80,9 +80,7 @@ import {
 import { maybeApplyCannCppIncludePaths } from '@plugin/domain/utils/cann-cpp-include-paths';
 import { maybePromptInstallCppExtension } from '@plugin/helpers/cpp-extension-support';
 import { ensureCannworkExtension } from '@plugin/helpers/cannwork-extension-support';
-import {
-  CONTEXT_PREFIX, TREE_VIEW_OPERATE,
-} from '@shared/flavor';
+import { TREE_VIEW_OPERATE } from '@shared/flavor';
 
 const operateTreeProvider = {
   refreshSanitizerReports: jest.fn()
@@ -276,12 +274,6 @@ describe('post-activate-bootstrap', () => {
 
     await flushPromises();
 
-    expect(vscode.commands.executeCommand)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.npuHardwareAvailable`,
-        false,
-      );
     expect(operateTreeProvider.setNpuHardwareAvailable)
       .toHaveBeenCalledWith(false);
     expect(operateTreeProvider.setRemoteNpuHardwareAvailable)

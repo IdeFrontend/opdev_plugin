@@ -14,7 +14,6 @@ import { welcomeMethods } from '@plugin/controller/welcome-controller';
 import {
   isRemoteNpuHardwareProbeAvailable, startNpuHardwareProbe, startRemoteNpuHardwareProbe,
 } from '@plugin/domain/utils/npu-hardware-probe';
-import { CONTEXT_PREFIX } from '@shared/flavor';
 import { maybeApplyCannCppIncludePaths } from '@plugin/domain/utils/cann-cpp-include-paths';
 import { maybePromptInstallCppExtension } from '@plugin/helpers/cpp-extension-support';
 import { ensureCannworkExtension } from '@plugin/helpers/cannwork-extension-support';
@@ -177,11 +176,6 @@ async function refreshNpuHardwareAvailability(
   try {
     const available = await startNpuHardwareProbe();
 
-    await vscode.commands.executeCommand(
-      'setContext',
-      `${CONTEXT_PREFIX}.npuHardwareAvailable`,
-      available,
-    );
     operateTreeProvider.setNpuHardwareAvailable(available);
     logDebug('postActivate:npuHardwareProbe', { available });
 
@@ -194,11 +188,6 @@ async function refreshNpuHardwareAvailability(
   }
   catch (error) {
     logDebug('postActivate:npuHardwareProbe:error', error);
-    await vscode.commands.executeCommand(
-      'setContext',
-      `${CONTEXT_PREFIX}.npuHardwareAvailable`,
-      false,
-    );
     operateTreeProvider.setNpuHardwareAvailable(false);
 
     refreshRemoteNpuHardwareAvailability(operateTreeProvider, logDebug);

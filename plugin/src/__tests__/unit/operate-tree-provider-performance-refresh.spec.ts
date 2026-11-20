@@ -12,10 +12,7 @@ import type {
   PerformanceRunDataFile,
   PerformanceRunDataFolder,
 } from '@shared/api-types';
-import {
-  CONTEXT_PREFIX,
-  TREE_VIEW_PERFORMANCE_RESULTS,
-} from '@shared/flavor';
+import { TREE_VIEW_PERFORMANCE_RESULTS } from '@shared/flavor';
 
 const mockGetRunData = jest.fn();
 const mockOpenInsight = jest.fn();
@@ -252,20 +249,6 @@ describe('OperateTreeProvider performance refresh reconciliation', () => {
       .toBeUndefined();
     expect(harness.state.performance.selectedReportKey)
       .toBeUndefined();
-    expect(executeCommandMock)
-      .toHaveBeenNthCalledWith(
-        1,
-        'setContext',
-        `${CONTEXT_PREFIX}.performanceReportSelected`,
-        false,
-      );
-    expect(executeCommandMock)
-      .toHaveBeenNthCalledWith(
-        2,
-        'setContext',
-        `${CONTEXT_PREFIX}.performanceSelectedReportMarked`,
-        false,
-      );
 
     executeCommandMock.mockClear();
     mockGetRunData.mockResolvedValueOnce({
@@ -280,12 +263,6 @@ describe('OperateTreeProvider performance refresh reconciliation', () => {
       .toBeUndefined();
     expect(harness.state.performance.selectedReportKey)
       .toBeUndefined();
-    expect(executeCommandMock)
-      .toHaveBeenCalledWith(
-        'setContext',
-        `${CONTEXT_PREFIX}.performanceReportSelected`,
-        false,
-      );
   });
 
   it('keeps the newest requested snapshot when an older refresh resolves last', async () => {
@@ -307,63 +284,7 @@ describe('OperateTreeProvider performance refresh reconciliation', () => {
       .toBeDefined();
     expect(provider.getPerformanceReportByKey('older'))
       .toBeUndefined();
-    expect(executeCommandMock)
-      .toHaveBeenCalledTimes(2);
-  });
-
-  it('serializes context updates so an older refresh cannot overwrite deletion state', async () => {
-    const provider = createProvider();
-    const harness = provider as unknown as PerformanceStateHarness;
-    const selected = {
-      ...record('selected', 1),
-      marked: true,
-    };
-    const delayedSelectedContext = deferred<unknown>();
-
-    harness.state.performance.reports = [selected];
-    harness.state.performance.selectedReportKey = selected.key;
-    executeCommandMock.mockImplementation(async (_command, key, value) => {
-      if (
-        key === `${CONTEXT_PREFIX}.performanceReportSelected`
-        && value === true
-        && executeCommandMock.mock.calls.length === 1
-      ) {
-        await delayedSelectedContext.promise;
-      }
-
-      return undefined;
-    });
-    mockGetRunData
-      .mockResolvedValueOnce({ data: [selected] })
-      .mockResolvedValueOnce({ data: [] });
-
-    const olderRefresh = provider.refreshPerformanceReports();
-
-    await waitFor(() => executeCommandMock.mock.calls.length === 1);
-    const newerRefresh = provider.refreshPerformanceReports();
-
-    await waitFor(() => provider.getPerformanceReportByKey(selected.key) === undefined);
-    delayedSelectedContext.resolve(undefined);
-    await Promise.all([
-      olderRefresh,
-      newerRefresh,
-    ]);
-
-    expect(executeCommandMock.mock.calls.map((call) => call.slice(1)))
-      .toEqual([
-        [
-          `${CONTEXT_PREFIX}.performanceReportSelected`,
-          true,
-        ],
-        [
-          `${CONTEXT_PREFIX}.performanceReportSelected`,
-          false,
-        ],
-        [
-          `${CONTEXT_PREFIX}.performanceSelectedReportMarked`,
-          false,
-        ],
-      ]);
+    expect(executeCommandMock).not.toHaveBeenCalled();
   });
 
   it('does not reveal an old report after a newer deletion refresh starts', async () => {
@@ -662,8 +583,11 @@ describe('OperateTreeProvider performance refresh reconciliation', () => {
 
   it('does not open a stale report after a newer refresh started', async () => {
     const provider = createProvider();
-    const delayedContext = deferred<unknown>();
-    let contextGateHit = false;
+    const delayedFocus = deferred<unknown>();
+    const reveal = jest.fn()
+      .mockResolvedValue(undefined);
+
+    provider.setPerformanceResultsTreeView({ reveal } as unknown as vscode.TreeView<OperateNode>);
 
     mockGetRunData
       .mockResolvedValueOnce({ data: [record('baseline', 1)] })
@@ -677,10 +601,9 @@ describe('OperateTreeProvider performance refresh reconciliation', () => {
 
     await provider.refreshPerformanceReports();
 
-    executeCommandMock.mockImplementation(async () => {
-      if (!contextGateHit) {
-        contextGateHit = true;
-        await delayedContext.promise;
+    executeCommandMock.mockImplementation(async (command) => {
+      if (command === `${TREE_VIEW_PERFORMANCE_RESULTS}.focus`) {
+        await delayedFocus.promise;
       }
 
       return undefined;
@@ -691,11 +614,13 @@ describe('OperateTreeProvider performance refresh reconciliation', () => {
       openIfNew: true,
     });
 
-    await waitFor(() => contextGateHit);
+    await waitFor(() => executeCommandMock.mock.calls.some(([command]) => (
+      command === `${TREE_VIEW_PERFORMANCE_RESULTS}.focus`
+    )));
 
     const newerRefresh = provider.refreshPerformanceReports();
 
-    delayedContext.resolve(undefined);
+    delayedFocus.resolve(undefined);
     await Promise.all([
       staleRefresh,
       newerRefresh,
