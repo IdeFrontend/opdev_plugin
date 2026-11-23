@@ -21,3 +21,11 @@ jest.mock('@plugin/helpers/output-channel', () => ({
     clear: jest.fn(),
   })),
 }));
+
+jest.mock('@vscode/extension-telemetry', () => ({
+  __esModule: true,
+  default: jest.fn(() => ({
+    sendTelemetryEvent: jest.fn(),
+    dispose: jest.fn(() => Promise.resolve()),
+  })),
+}));

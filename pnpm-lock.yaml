@@ -75,6 +75,9 @@ importers:
       '@mstt/shared':
         specifier: workspace:*
         version: link:../shared
+      '@vscode/extension-telemetry':
+        specifier: ^0.4.10
+        version: 0.4.10
       adm-zip:
         specifier: ^0.6.1
         version: 0.6.1
@@ -1377,6 +1380,10 @@ packages:
 
   '@vscode/codicons@0.0.45':
     resolution: {integrity: sha512-1KAZ7XCMagp5Gdrlr4bbbcAqgcIL623iO1wW6rfcSVGAVUQvR0WP7bQx1SbJ11gmV3fdQTSEFIJQ/5C+HuVasw==}
+
+  '@vscode/extension-telemetry@0.4.10':
+    resolution: {integrity: sha512-XgyUoWWRQExTmd9DynIIUQo1NPex/zIeetdUAXeBjVuW9ioojM1TcDaSqOa/5QLC7lx+oEXwSU1r0XSBgzyz6w==}
+    engines: {vscode: ^1.60.0}
 
   '@vscode/vsce-sign-alpine-arm64@2.0.6':
     resolution: {integrity: sha512-wKkJBsvKF+f0GfsUuGT0tSW0kZL87QggEiqNqK6/8hvqsXvpx8OsTEc3mnE1kejkh5r+qUyQ7PtF8jZYN0mo8Q==}
@@ -5662,6 +5669,8 @@ snapshots:
       vscode-uri: 3.2.0
 
   '@vscode/codicons@0.0.45': {}
+
+  '@vscode/extension-telemetry@0.4.10': {}
 
   '@vscode/vsce-sign-alpine-arm64@2.0.6':
     optional: true

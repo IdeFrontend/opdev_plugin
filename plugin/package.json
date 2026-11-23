@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@mstt/shared": "workspace:*",
+    "@vscode/extension-telemetry": "^0.4.10",
     "adm-zip": "^0.6.1",
     "compressing": "^2.0.0",
     "fs-extra": "^11.3.2",

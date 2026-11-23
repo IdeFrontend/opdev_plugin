@@ -192,6 +192,10 @@ import {
   COMMAND_SHOW_PERFORMANCE_HINTS,
 } from './constants';
 import {
+  initCommandTelemetry,
+  registerCommandWithTelemetry,
+} from '@plugin/helpers/command-telemetry';
+import {
   focusOpsOperateViewContainer,
   resolveFocusOpsOperateCommand,
 } from '@plugin/helpers/focus-ops-operate';
@@ -345,6 +349,7 @@ export async function activate(context: vscode.ExtensionContext) {
   logDebug('activate:start', { workspaceFolders: workspaceFolderPaths });
 
   extensionContext = context;
+  initCommandTelemetry(context);
   registerStTestControllerContext(context);
   (
     globalThis as unknown as { extensionContext: vscode.ExtensionContext }
@@ -742,7 +747,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const configWelcomeProvider = new WebviewProvider(context, apiServer);
 
   // Register the new operator project command
-  const openCommand = vscode.commands.registerCommand(
+  const openCommand = registerCommandWithTelemetry(
     COMMAND_OPEN,
     async () => {
       createOpsProvider.show(VIEW_NEW_PROJECT);
@@ -750,7 +755,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   // Register and open the operator project command (native Open Folder dialog)
-  const openProjectCommand = vscode.commands.registerCommand(
+  const openProjectCommand = registerCommandWithTelemetry(
     COMMAND_OPEN_PROJECT,
     async () => {
       await vscode.commands.executeCommand('workbench.action.files.openFolder');
@@ -758,7 +763,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   // Register the command to create a new operator project in the current directory
-  const createOperatorInWorkspaceCommand = vscode.commands.registerCommand(
+  const createOperatorInWorkspaceCommand = registerCommandWithTelemetry(
     COMMAND_CREATE_OPERATOR_IN_WORKSPACE,
     async (uri?: vscode.Uri) => {
       const workspaceFolders = vscode.workspace.workspaceFolders;
@@ -789,7 +794,7 @@ export async function activate(context: vscode.ExtensionContext) {
   // FOCUSES (reveals) the plugin's own panel — it never toggles it closed. We run the first
   // registered focus candidate (the per-container command) and skip when none exist instead
   // of throwing "command not found".
-  const toggleOpsOperateCommand = vscode.commands.registerCommand(
+  const toggleOpsOperateCommand = registerCommandWithTelemetry(
     COMMAND_TOGGLE_OPS_OPERATE,
     async () => {
       try {
@@ -960,7 +965,7 @@ export async function activate(context: vscode.ExtensionContext) {
   ]);
   // Load sanitizer report tree data only after Actions/Operators views are initialized.
 
-  const sidebarProjectConfigCommand = vscode.commands.registerCommand(
+  const sidebarProjectConfigCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_PROJECT_CONFIG,
     async () => vscode.commands.executeCommand(
       'workbench.action.openWorkspaceSettings',
@@ -968,7 +973,7 @@ export async function activate(context: vscode.ExtensionContext) {
     ),
   );
 
-  const sidebarResetProjectConfigurationCommand = vscode.commands.registerCommand(
+  const sidebarResetProjectConfigurationCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_RESET_PROJECT_CONFIGURATION,
     async () => {
       await resetCurrentProjectConfiguration();
@@ -979,7 +984,7 @@ export async function activate(context: vscode.ExtensionContext) {
     return await homeMethods.getSelectedOperators();
   };
 
-  const sidebarBuildCommand = vscode.commands.registerCommand(
+  const sidebarBuildCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_BUILD,
     async () =>
       operateTreeProvider.runFlowAction('build', async () => {
@@ -993,7 +998,7 @@ export async function activate(context: vscode.ExtensionContext) {
       }),
   );
 
-  const sidebarRunCommand = vscode.commands.registerCommand(
+  const sidebarRunCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_RUN,
     async () => {
       await operateTreeProvider.runFlowAction('run', async () => {
@@ -1016,7 +1021,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const sidebarCpuDebugCommand = vscode.commands.registerCommand(
+  const sidebarCpuDebugCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_CPU_DEBUG,
     async () => {
       const selectedIds = await homeMethods.getSelectedOperatorIds();
@@ -1032,7 +1037,7 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     },
   );
-  const sidebarNpuDebugCommand = vscode.commands.registerCommand(
+  const sidebarNpuDebugCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_NPU_DEBUG,
     async () => {
       const selectedIds = await homeMethods.getSelectedOperatorIds();
@@ -1048,7 +1053,7 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     },
   );
-  const sidebarSanitizerCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER,
     async () => {
       const selectedIds = await homeMethods.getSelectedOperatorIds();
@@ -1073,7 +1078,7 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     },
   );
-  const sidebarOnBoardCommand = vscode.commands.registerCommand(
+  const sidebarOnBoardCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_ON_BOARD,
     async () => {
       const selectedIds = await homeMethods.getSelectedOperatorIds();
@@ -1130,7 +1135,7 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     },
   );
-  const sidebarSimulationCommand = vscode.commands.registerCommand(
+  const sidebarSimulationCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SIMULATION,
     async () => {
       const selectedIds = await homeMethods.getSelectedOperatorIds();
@@ -1188,7 +1193,7 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     },
   );
-  const sidebarUtTestCommand = vscode.commands.registerCommand(
+  const sidebarUtTestCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_UT_TEST,
     async () => {
       const selectedIds = await homeMethods.getSelectedOperatorIds();
@@ -1218,7 +1223,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   registerStTestOptionsPanelCloser(() => stTestOptionsProvider.dispose());
   context.subscriptions.push({ dispose: () => registerStTestOptionsPanelCloser(undefined) });
-  const sidebarStTestCommand = vscode.commands.registerCommand(
+  const sidebarStTestCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_ST_TEST,
     async () => {
       if (!operateTreeProvider.isStandardCustomContext()) {
@@ -1249,7 +1254,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await stTestOptionsProvider.show(VIEW_OPTIONS_ST_TEST);
     },
   );
-  const sidebarDumpTensorCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR,
     async () => {
       const selectedIds = await homeMethods.getSelectedOperatorIds();
@@ -1275,7 +1280,7 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     },
   );
-  const sidebarDebugSettingsCommand = vscode.commands.registerCommand(
+  const sidebarDebugSettingsCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DEBUG_SETTINGS,
     async () => {
       const selectedIds = await homeMethods.getSelectedOperatorIds();
@@ -1298,7 +1303,7 @@ export async function activate(context: vscode.ExtensionContext) {
       );
     },
   );
-  const sidebarSanitizerSettingsCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerSettingsCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_SETTINGS,
     async () => {
       const selectedIds = await homeMethods.getSelectedOperatorIds();
@@ -1324,7 +1329,7 @@ export async function activate(context: vscode.ExtensionContext) {
       );
     },
   );
-  const sidebarOnBoardSettingsCommand = vscode.commands.registerCommand(
+  const sidebarOnBoardSettingsCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_ON_BOARD_SETTINGS,
     async () => {
       const selectedIds = await homeMethods.getSelectedOperatorIds();
@@ -1350,7 +1355,7 @@ export async function activate(context: vscode.ExtensionContext) {
       );
     },
   );
-  const sidebarSimulationSettingsCommand = vscode.commands.registerCommand(
+  const sidebarSimulationSettingsCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SIMULATION_SETTINGS,
     async () => {
       const selectedIds = await homeMethods.getSelectedOperatorIds();
@@ -1376,21 +1381,21 @@ export async function activate(context: vscode.ExtensionContext) {
       );
     },
   );
-  const sidebarOpenWelcomeCommand = vscode.commands.registerCommand(
+  const sidebarOpenWelcomeCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_OPEN_WELCOME,
     async () => vscode.commands.executeCommand(COMMAND_WELCOME),
   );
-  const sidebarOpenHelpCommand = vscode.commands.registerCommand(
+  const sidebarOpenHelpCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_OPEN_HELP,
     async () => vscode.env.openExternal(vscode.Uri.parse('https://gitcode.com/opdevtools/plugin_release')),
   );
-  const sidebarSanitizerReportSelectCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerReportSelectCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_REPORT_SELECT,
     async (reportPath: string) => {
       await operateTreeProvider.selectSanitizerReport(reportPath);
     },
   );
-  const sidebarSanitizerReportCopyPathCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerReportCopyPathCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_REPORT_COPY_PATH,
     async (arg: string | {
       id?: string;
@@ -1410,7 +1415,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await operateTreeProvider.copySanitizerReportPath(reportPath);
     },
   );
-  const sidebarSanitizerReportOpenFileCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerReportOpenFileCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_REPORT_OPEN_FILE,
     async (arg: string | {
       id?: string;
@@ -1430,7 +1435,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await operateTreeProvider.openSanitizerReportFile(reportPath);
     },
   );
-  const sidebarSanitizerReportToggleMarkCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerReportToggleMarkCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_REPORT_TOGGLE_MARK,
     async (arg: string | {
       id?: string;
@@ -1459,7 +1464,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await publishContext(`${CONTEXT_PREFIX}.sanitizerMarkedOnly`, operateTreeProvider.isSanitizerMarkedOnlyEnabled());
     },
   );
-  const sidebarSanitizerReportMarkCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerReportMarkCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_REPORT_MARK,
     async (arg: string | {
       id?: string;
@@ -1486,7 +1491,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await publishContext(`${CONTEXT_PREFIX}.sanitizerMarkedOnly`, operateTreeProvider.isSanitizerMarkedOnlyEnabled());
     },
   );
-  const sidebarSanitizerReportUnmarkCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerReportUnmarkCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_REPORT_UNMARK,
     async (arg: string | {
       id?: string;
@@ -1513,27 +1518,27 @@ export async function activate(context: vscode.ExtensionContext) {
       await publishContext(`${CONTEXT_PREFIX}.sanitizerMarkedOnly`, operateTreeProvider.isSanitizerMarkedOnlyEnabled());
     },
   );
-  const sidebarSanitizerReportSortTimeCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerReportSortTimeCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_REPORT_SORT_TIME,
     async () => {
       operateTreeProvider.toggleSanitizerSortOrder();
     },
   );
-  const sidebarSanitizerReportFilterMarkedCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerReportFilterMarkedCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_REPORT_FILTER_MARKED,
     async () => {
       operateTreeProvider.setSanitizerMarkedOnly(true);
       await publishContext(`${CONTEXT_PREFIX}.sanitizerMarkedOnly`, true);
     },
   );
-  const sidebarSanitizerReportShowAllCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerReportShowAllCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_REPORT_SHOW_ALL,
     async () => {
       operateTreeProvider.setSanitizerMarkedOnly(false);
       await publishContext(`${CONTEXT_PREFIX}.sanitizerMarkedOnly`, false);
     },
   );
-  const sidebarSanitizerReportAddCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerReportAddCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_REPORT_ADD,
     async () => {
       const picked = await vscode.window.showOpenDialog({
@@ -1562,13 +1567,13 @@ export async function activate(context: vscode.ExtensionContext) {
       );
     },
   );
-  const sidebarSanitizerMessageJumpCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerMessageJumpCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_MESSAGE_JUMP,
     async (messageId: string) => {
       await operateTreeProvider.jumpToSanitizerMessage(messageId);
     },
   );
-  const sidebarSanitizerMessageAiFixCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerMessageAiFixCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_MESSAGE_AI_FIX,
     async (arg: string | {
       id?: string;
@@ -1587,7 +1592,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await msAgentBridgeService.fixMsAgentProblem(aiFixIndex);
     },
   );
-  const sidebarSanitizerStackJumpCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerStackJumpCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_STACK_JUMP,
     async (params: {
       fileLink: string;
@@ -1599,77 +1604,77 @@ export async function activate(context: vscode.ExtensionContext) {
       await performanceDataMethods.jumpToFile(params);
     },
   );
-  const sidebarSanitizerResultsGroupByClassCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerResultsGroupByClassCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_CLASS,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('class');
       await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'class');
     },
   );
-  const sidebarSanitizerResultsGroupByClassActiveCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerResultsGroupByClassActiveCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_CLASS_ACTIVE,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('class');
       await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'class');
     },
   );
-  const sidebarSanitizerResultsGroupBySeverityCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerResultsGroupBySeverityCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_SEVERITY,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('severity');
       await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'severity');
     },
   );
-  const sidebarSanitizerResultsGroupBySeverityActiveCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerResultsGroupBySeverityActiveCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_SEVERITY_ACTIVE,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('severity');
       await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'severity');
     },
   );
-  const sidebarSanitizerResultsGroupByTypeCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerResultsGroupByTypeCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_TYPE,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('type');
       await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'type');
     },
   );
-  const sidebarSanitizerResultsGroupByTypeActiveCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerResultsGroupByTypeActiveCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_TYPE_ACTIVE,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('type');
       await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'type');
     },
   );
-  const sidebarSanitizerResultsGroupByFileCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerResultsGroupByFileCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_FILE,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('file');
       await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'file');
     },
   );
-  const sidebarSanitizerResultsGroupByFileActiveCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerResultsGroupByFileActiveCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_GROUP_BY_FILE_ACTIVE,
     async () => {
       operateTreeProvider.setSanitizerResultsGroupBy('file');
       await publishContext(`${CONTEXT_PREFIX}.sanitizerResultsGroupBy`, 'file');
     },
   );
-  const sidebarSanitizerResultsHideDuplicatesCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerResultsHideDuplicatesCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_HIDE_DUPLICATES,
     async () => {
       operateTreeProvider.setSanitizerHideDuplicates(true);
       await publishContext(`${CONTEXT_PREFIX}.sanitizerDuplicatesHidden`, true);
     },
   );
-  const sidebarSanitizerResultsShowDuplicatesCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerResultsShowDuplicatesCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_SHOW_DUPLICATES,
     async () => {
       operateTreeProvider.setSanitizerHideDuplicates(false);
       await publishContext(`${CONTEXT_PREFIX}.sanitizerDuplicatesHidden`, false);
     },
   );
-  const sidebarSanitizerResultsOpenGroupFileCommand = vscode.commands.registerCommand(
+  const sidebarSanitizerResultsOpenGroupFileCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SANITIZER_RESULTS_OPEN_GROUP_FILE,
     async (arg: string | { id?: string }) => {
       const raw = typeof arg === 'string' ? arg : String(arg?.id ?? '');
@@ -1694,7 +1699,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await operateTreeProvider.openSanitizerResultGroupFile(filePath);
     },
   );
-  const sidebarActionsQuickPickCommand = vscode.commands.registerCommand(
+  const sidebarActionsQuickPickCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_ACTIONS_QUICK_PICK,
     async () => {
       const resolveOperateChildren = async (node?: unknown) => {
@@ -1806,13 +1811,13 @@ export async function activate(context: vscode.ExtensionContext) {
       await syncNativeQueueState();
     },
   );
-  const sidebarPerformanceReportSelectCommand = vscode.commands.registerCommand(
+  const sidebarPerformanceReportSelectCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_PERFORMANCE_REPORT_SELECT,
     (reportKey: string) => {
       operateTreeProvider.selectPerformanceReport(reportKey);
     },
   );
-  const sidebarPerformanceReportCopyPathCommand = vscode.commands.registerCommand(
+  const sidebarPerformanceReportCopyPathCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_PERFORMANCE_REPORT_COPY_PATH,
     async (arg: string | {
       id?: string;
@@ -1828,7 +1833,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await operateTreeProvider.copyPerformanceReportPath(reportKey);
     },
   );
-  const sidebarPerformanceReportDownloadCommand = vscode.commands.registerCommand(
+  const sidebarPerformanceReportDownloadCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_PERFORMANCE_REPORT_DOWNLOAD,
     async (arg: string | {
       id?: string;
@@ -1844,7 +1849,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await operateTreeProvider.downloadPerformanceReport(reportKey);
     },
   );
-  const sidebarPerformanceReportMarkCommand = vscode.commands.registerCommand(
+  const sidebarPerformanceReportMarkCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_PERFORMANCE_REPORT_MARK,
     async (arg: string | {
       id?: string;
@@ -1867,7 +1872,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     },
   );
-  const sidebarPerformanceReportUnmarkCommand = vscode.commands.registerCommand(
+  const sidebarPerformanceReportUnmarkCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_PERFORMANCE_REPORT_UNMARK,
     async (arg: string | {
       id?: string;
@@ -1890,27 +1895,27 @@ export async function activate(context: vscode.ExtensionContext) {
 
     },
   );
-  const sidebarPerformanceReportSortTimeCommand = vscode.commands.registerCommand(
+  const sidebarPerformanceReportSortTimeCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_PERFORMANCE_REPORT_SORT_TIME,
     async () => {
       operateTreeProvider.togglePerformanceSortOrder();
     },
   );
-  const sidebarPerformanceReportFilterMarkedCommand = vscode.commands.registerCommand(
+  const sidebarPerformanceReportFilterMarkedCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_PERFORMANCE_REPORT_FILTER_MARKED,
     async () => {
       operateTreeProvider.setPerformanceMarkedOnly(true);
       await publishContext(`${CONTEXT_PREFIX}.performanceMarkedOnly`, true);
     },
   );
-  const sidebarPerformanceReportShowAllCommand = vscode.commands.registerCommand(
+  const sidebarPerformanceReportShowAllCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_PERFORMANCE_REPORT_SHOW_ALL,
     async () => {
       operateTreeProvider.setPerformanceMarkedOnly(false);
       await publishContext(`${CONTEXT_PREFIX}.performanceMarkedOnly`, false);
     },
   );
-  const sidebarPerformanceFileOpenCommand = vscode.commands.registerCommand(
+  const sidebarPerformanceFileOpenCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_PERFORMANCE_FILE_OPEN,
     async (filePath: string, fileType: string) => {
       if (!filePath || !fileType) {
@@ -1920,7 +1925,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await operateTreeProvider.openPerformanceFile(filePath, fileType);
     },
   );
-  const sidebarDumpTensorReportCopyPathCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorReportCopyPathCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_COPY_PATH,
     async (arg: string | {
       id?: string;
@@ -1935,7 +1940,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await operateTreeProvider.copyDumpTensorReportPath(reportKey);
     },
   );
-  const sidebarDumpTensorReportDownloadCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorReportDownloadCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_DOWNLOAD,
     async (arg: string | {
       id?: string;
@@ -1950,7 +1955,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await operateTreeProvider.downloadDumpTensorReport(reportKey);
     },
   );
-  const sidebarDumpTensorReportMarkCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorReportMarkCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_MARK,
     async (arg: string | {
       id?: string;
@@ -1971,7 +1976,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await operateTreeProvider.toggleDumpTensorReportMark(reportKey);
     },
   );
-  const sidebarDumpTensorReportUnmarkCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorReportUnmarkCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_UNMARK,
     async (arg: string | {
       id?: string;
@@ -1992,27 +1997,27 @@ export async function activate(context: vscode.ExtensionContext) {
       await operateTreeProvider.toggleDumpTensorReportMark(reportKey);
     },
   );
-  const sidebarDumpTensorReportSortTimeCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorReportSortTimeCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_SORT_TIME,
     async () => {
       operateTreeProvider.toggleDumpTensorSortOrder();
     },
   );
-  const sidebarDumpTensorReportFilterMarkedCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorReportFilterMarkedCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_FILTER_MARKED,
     async () => {
       operateTreeProvider.setDumpTensorMarkedOnly(true);
       await publishContext(`${CONTEXT_PREFIX}.dumpTensorMarkedOnly`, true);
     },
   );
-  const sidebarDumpTensorReportShowAllCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorReportShowAllCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR_REPORT_SHOW_ALL,
     async () => {
       operateTreeProvider.setDumpTensorMarkedOnly(false);
       await publishContext(`${CONTEXT_PREFIX}.dumpTensorMarkedOnly`, false);
     },
   );
-  const sidebarDumpTensorFileOpenCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorFileOpenCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR_FILE_OPEN,
     async (arg: string | {
       id?: string;
@@ -2027,7 +2032,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await operateTreeProvider.openDumpTensorFile(resolved.filePath, resolved.fileType);
     },
   );
-  const sidebarDumpTensorFileCompareWithCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorFileCompareWithCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR_FILE_COMPARE_WITH,
     async (arg: string | {
       id?: string;
@@ -2043,14 +2048,14 @@ export async function activate(context: vscode.ExtensionContext) {
       await publishContext(`${CONTEXT_PREFIX}.dumpTensorComparing`, true);
     },
   );
-  const sidebarDumpTensorCompareCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorCompareCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR_COMPARE,
     async () => {
       operateTreeProvider.setDumpTensorCompareMode(true);
       await publishContext(`${CONTEXT_PREFIX}.dumpTensorComparing`, true);
     },
   );
-  const sidebarDumpTensorCompareStartCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorCompareStartCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR_COMPARE_START,
     async () => {
       await operateTreeProvider.startDumpTensorCompare();
@@ -2060,14 +2065,14 @@ export async function activate(context: vscode.ExtensionContext) {
       );
     },
   );
-  const sidebarDumpTensorCompareCancelCommand = vscode.commands.registerCommand(
+  const sidebarDumpTensorCompareCancelCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DUMP_TENSOR_COMPARE_CANCEL,
     async () => {
       operateTreeProvider.setDumpTensorCompareMode(false);
       await publishContext(`${CONTEXT_PREFIX}.dumpTensorComparing`, false);
     },
   );
-  const sidebarSelectOperatorsCommand = vscode.commands.registerCommand(
+  const sidebarSelectOperatorsCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SELECT_OPERATORS,
     async () => {
       const result = await homeMethods.checkMultipleOperators();
@@ -2107,7 +2112,7 @@ export async function activate(context: vscode.ExtensionContext) {
       await refreshSidebarContexts();
     },
   );
-  const sidebarClearSelectedOperatorsCommand = vscode.commands.registerCommand(
+  const sidebarClearSelectedOperatorsCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_CLEAR_SELECTED_OPERATORS,
     async () => {
       await homeMethods.setSelectedOperators({ operatorIds: [] });
@@ -2115,7 +2120,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const sidebarSearchOperatorsCommand = vscode.commands.registerCommand(
+  const sidebarSearchOperatorsCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SEARCH_OPERATORS,
     async () => {
       const current = operatorProjectsTreeProvider.getSearchKeyword();
@@ -2135,7 +2140,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const sidebarClearOperatorProjectsSearchCommand = vscode.commands.registerCommand(
+  const sidebarClearOperatorProjectsSearchCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_CLEAR_OPERATOR_PROJECTS_SEARCH,
     async () => {
       operatorProjectsTreeProvider.setSearchKeyword('');
@@ -2143,7 +2148,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const sidebarSelectAllOperatorsCommand = vscode.commands.registerCommand(
+  const sidebarSelectAllOperatorsCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SELECT_ALL_OPERATORS,
     async () => {
       await operatorProjectsTreeProvider.selectAllOperators();
@@ -2151,7 +2156,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const sidebarSelectAllCompiledOperatorsCommand = vscode.commands.registerCommand(
+  const sidebarSelectAllCompiledOperatorsCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SELECT_ALL_COMPILED_OPERATORS,
     async () => {
       await operatorProjectsTreeProvider.toggleCompiledAll();
@@ -2159,21 +2164,21 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const sidebarSelectAllPreparedOperatorsCommand = vscode.commands.registerCommand(
+  const sidebarSelectAllPreparedOperatorsCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_SELECT_ALL_PREPARED_OPERATORS,
     async () => {
       await operatorProjectsTreeProvider.togglePreparedAll();
       await refreshSidebarContexts();
     },
   );
-  const sidebarDeselectAllPreparedOperatorsCommand = vscode.commands.registerCommand(
+  const sidebarDeselectAllPreparedOperatorsCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_DESELECT_ALL_PREPARED_OPERATORS,
     async () => {
       await operatorProjectsTreeProvider.togglePreparedAll();
       await refreshSidebarContexts();
     },
   );
-  const sidebarStopFlowTaskCommand = vscode.commands.registerCommand(
+  const sidebarStopFlowTaskCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_STOP_FLOW_TASK,
     async (node?: { nodeId?: string }) => {
       const actionType = node?.nodeId ? nodeIdToQueueAction[node.nodeId] : undefined;
@@ -2199,7 +2204,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const sidebarStopAllOperatorActionsCommand = vscode.commands.registerCommand(
+  const sidebarStopAllOperatorActionsCommand = registerCommandWithTelemetry(
     COMMAND_SIDEBAR_STOP_ALL_OPERATOR_ACTIONS,
     async () => {
       await dispatchStopAllFlowActions();
@@ -2209,7 +2214,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   // Register to open the welcome page command
-  const welcomeCommand = vscode.commands.registerCommand(
+  const welcomeCommand = registerCommandWithTelemetry(
     COMMAND_WELCOME,
     async () => {
       configWelcomeProvider.show(VIEW_WELCOME);
@@ -2217,7 +2222,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   // Register delete welcome page count command (for manual reset)
-  const clearWelcomeCountCommand = vscode.commands.registerCommand(
+  const clearWelcomeCountCommand = registerCommandWithTelemetry(
     COMMAND_CLEAR_WELCOME_COUNT,
     async () => {
       await context.globalState.update('welcomeShowCount', undefined);
@@ -2227,14 +2232,14 @@ export async function activate(context: vscode.ExtensionContext) {
 
   // The last-project-path storage is unused — the clear command has nothing to
   // clear, just the toast.
-  const clearLastProjectPathCommand = vscode.commands.registerCommand(
+  const clearLastProjectPathCommand = registerCommandWithTelemetry(
     COMMAND_CLEAR_LAST_PROJECT_PATH,
     async () => {
       vscode.window.showInformationMessage(t('extension.clearedProjectPath'));
     },
   );
 
-  const resetProjectConfigurationCommand = vscode.commands.registerCommand(
+  const resetProjectConfigurationCommand = registerCommandWithTelemetry(
     COMMAND_RESET_PROJECT_CONFIGURATION,
     async () => {
       await resetCurrentProjectConfiguration();
@@ -2242,7 +2247,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   // Register the command to create an operator project, and the callback function will be executed.
-  const createOptionsCommand = vscode.commands.registerCommand(
+  const createOptionsCommand = registerCommandWithTelemetry(
     COMMAND_CREATE_DIRECTORY,
     async (
       data: CreateOperatorDirectoryRequest,
@@ -2260,7 +2265,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   // Get home
-  const getHome = vscode.commands.registerCommand(
+  const getHome = registerCommandWithTelemetry(
     COMMAND_GET_HOME,
     async (_data: unknown) => {
       return process.env.HOME;
@@ -2285,7 +2290,7 @@ export async function activate(context: vscode.ExtensionContext) {
   // Simulation / on-board quick options panels (collection picker)
   const simulatorOptionsProvider = new WebviewProvider(context, apiServer);
   const onBoardOptionsProvider = new WebviewProvider(context, apiServer);
-  const simulatorOptionsCommand = vscode.commands.registerCommand(
+  const simulatorOptionsCommand = registerCommandWithTelemetry(
     COMMAND_SIMULATOR_OPTIONS,
     async () => {
       // Capture the active .py target now, while the editor still has focus. The panel
@@ -2299,7 +2304,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const onBoardOptionsCommand = vscode.commands.registerCommand(
+  const onBoardOptionsCommand = registerCommandWithTelemetry(
     COMMAND_ON_BOARD_OPTIONS,
     async () => {
       // Capture the active .py target before opening the panel (ViewColumn.Active displaces
@@ -2314,7 +2319,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   // Initialize the Webview of the 'Anomaly Detection-Select Detection Content' page
   const sanitizerOptionsProvider = new WebviewProvider(context, apiServer);
-  const sanitizerOptionsCommand = vscode.commands.registerCommand(
+  const sanitizerOptionsCommand = registerCommandWithTelemetry(
     COMMAND_SANITIZER_OPTIONS,
     async () => {
       // Capture the active .py target now, while the editor still has focus. The panel
@@ -2334,7 +2339,7 @@ export async function activate(context: vscode.ExtensionContext) {
   // Constructed after the sanitizer provider so the pre-existing WebviewProvider
   // construction indices (relied on by extension-activation.spec) stay stable.
   const dataCollectionConfigProvider = new WebviewProvider(context, apiServer);
-  const dataCollectionConfigCommand = vscode.commands.registerCommand(
+  const dataCollectionConfigCommand = registerCommandWithTelemetry(
     COMMAND_DATA_COLLECTION_CONFIG,
     async () => {
       // Capture the active .py target before the panel takes focus (ViewColumn.Active
@@ -2442,7 +2447,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const iconTheme = OperatorProjectIconTheme.getInstance(context);
 
   // Register a command to refresh folder decorations
-  const refreshDecorationsCommand = vscode.commands.registerCommand(
+  const refreshDecorationsCommand = registerCommandWithTelemetry(
     COMMAND_REFRESH_FOLDER_DECORATIONS,
     () => {
       iconTheme.fireDecorationUpdate();
@@ -2456,7 +2461,7 @@ export async function activate(context: vscode.ExtensionContext) {
   // Automatic detection only occurs when the user explicitly opens the project.
 
   // Register folder right-click menu command
-  const markAsOperatorProjectCommand = vscode.commands.registerCommand(
+  const markAsOperatorProjectCommand = registerCommandWithTelemetry(
     COMMAND_MARK_AS_OPERATOR_PROJECT,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2473,7 +2478,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const markAsMultiOperatorProjectCommand = vscode.commands.registerCommand(
+  const markAsMultiOperatorProjectCommand = registerCommandWithTelemetry(
     COMMAND_MARK_AS_MULTI_OPERATOR_PROJECT,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2489,7 +2494,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const unmarkAsOperatorProjectCommand = vscode.commands.registerCommand(
+  const unmarkAsOperatorProjectCommand = registerCommandWithTelemetry(
     COMMAND_UNMARK_AS_OPERATOR_PROJECT,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2505,7 +2510,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const unmarkAsMultiOperatorProjectCommand = vscode.commands.registerCommand(
+  const unmarkAsMultiOperatorProjectCommand = registerCommandWithTelemetry(
     COMMAND_UNMARK_AS_MULTI_OPERATOR_PROJECT,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2521,7 +2526,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const operatorProjectBuildCommand = vscode.commands.registerCommand(
+  const operatorProjectBuildCommand = registerCommandWithTelemetry(
     COMMAND_OPERATOR_PROJECT_BUILD,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2534,7 +2539,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const operatorProjectRunCommand = vscode.commands.registerCommand(
+  const operatorProjectRunCommand = registerCommandWithTelemetry(
     COMMAND_OPERATOR_PROJECT_RUN,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2547,7 +2552,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const operatorProjectCpuDebugCommand = vscode.commands.registerCommand(
+  const operatorProjectCpuDebugCommand = registerCommandWithTelemetry(
     COMMAND_OPERATOR_PROJECT_CPU_DEBUG,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2562,7 +2567,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const operatorProjectNpuDebugCommand = vscode.commands.registerCommand(
+  const operatorProjectNpuDebugCommand = registerCommandWithTelemetry(
     COMMAND_OPERATOR_PROJECT_NPU_DEBUG,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2577,7 +2582,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const operatorProjectCpuDebugConfigCommand = vscode.commands.registerCommand(
+  const operatorProjectCpuDebugConfigCommand = registerCommandWithTelemetry(
     COMMAND_OPERATOR_PROJECT_CPU_DEBUG_CONFIG,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2592,7 +2597,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const operatorProjectNpuDebugConfigCommand = vscode.commands.registerCommand(
+  const operatorProjectNpuDebugConfigCommand = registerCommandWithTelemetry(
     COMMAND_OPERATOR_PROJECT_NPU_DEBUG_CONFIG,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2607,7 +2612,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const operatorProjectSanitizerCommand = vscode.commands.registerCommand(
+  const operatorProjectSanitizerCommand = registerCommandWithTelemetry(
     COMMAND_OPERATOR_PROJECT_SANITIZER,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2622,7 +2627,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const operatorProjectOnBoardCommand = vscode.commands.registerCommand(
+  const operatorProjectOnBoardCommand = registerCommandWithTelemetry(
     COMMAND_OPERATOR_PROJECT_ON_BOARD,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2637,7 +2642,7 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   );
 
-  const operatorProjectSimulationCommand = vscode.commands.registerCommand(
+  const operatorProjectSimulationCommand = registerCommandWithTelemetry(
     COMMAND_OPERATOR_PROJECT_SIMULATION,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2653,7 +2658,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   // Reporting Visualization: Anomaly Detection
-  const reportVisualizationSanitizerCommand = vscode.commands.registerCommand(
+  const reportVisualizationSanitizerCommand = registerCommandWithTelemetry(
     COMMAND_REPORT_VISUALIZATION_SANITIZER,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2667,7 +2672,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   // Report visualization: On-board analysis
-  const reportVisualizationOnBoardCommand = vscode.commands.registerCommand(
+  const reportVisualizationOnBoardCommand = registerCommandWithTelemetry(
     COMMAND_REPORT_VISUALIZATION_ON_BOARD,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2681,7 +2686,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   // Report visualization: simulation analysis
-  const reportVisualizationSimulationCommand = vscode.commands.registerCommand(
+  const reportVisualizationSimulationCommand = registerCommandWithTelemetry(
     COMMAND_REPORT_VISUALIZATION_SIMULATION,
     async (uri?: vscode.Uri) => {
       if (!uri) {
@@ -2695,7 +2700,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   // Report visualization: performance tuning visual view (reusing on-board analysis logic)
-  const reportVisualizationPerformanceCommand = vscode.commands.registerCommand(
+  const reportVisualizationPerformanceCommand = registerCommandWithTelemetry(
     COMMAND_REPORT_VISUALIZATION_PERFORMANCE,
     async (firstArg?: unknown) => {
       let targetUri: vscode.Uri | undefined;
@@ -2771,7 +2776,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(npuRepEditorRegistration);
 
   // Register a command to open a CSV file
-  const openCsvCommand = vscode.commands.registerCommand(
+  const openCsvCommand = registerCommandWithTelemetry(
     COMMAND_OPEN_CSV,
     async () => {
       // Way 1: Let the user select the file
@@ -2800,7 +2805,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(openCsvCommand);
 
   // Register a command to open any .rep / .ncrep profiling report.
-  const openProfilingReportCommand = vscode.commands.registerCommand(
+  const openProfilingReportCommand = registerCommandWithTelemetry(
     COMMAND_OPEN_PROFILING_REPORT,
     async (uri?: vscode.Uri | string) => {
       // The new-tool flow invokes this with a plain report path string; accept
@@ -2837,7 +2842,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(openProfilingReportCommand);
 
   // Re-publish the performance hints of a .npu-rep file and focus the Problems view.
-  const showPerformanceHintsCommand = vscode.commands.registerCommand(
+  const showPerformanceHintsCommand = registerCommandWithTelemetry(
     COMMAND_SHOW_PERFORMANCE_HINTS,
     async (argument?: unknown) => {
       const filePath = resolvePerformanceHintsFilePath(argument);
@@ -2852,7 +2857,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(showPerformanceHintsCommand);
 
-  const flashMsSanitizerRunData = vscode.commands.registerCommand(
+  const flashMsSanitizerRunData = registerCommandWithTelemetry(
     COMMAND_FLASH_MS_SANITIZER_RUN_DATA,
     async (options?: { openLatest?: boolean }) => {
       await operateTreeProvider.flashSanitizerRunData(options);
@@ -2861,7 +2866,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(flashMsSanitizerRunData);
 
-  const flashPerformanceRunData = vscode.commands.registerCommand(
+  const flashPerformanceRunData = registerCommandWithTelemetry(
     COMMAND_FLASH_PERFORMANCE_RUN_DATA,
     async (options?: { focusIfNew?: boolean;
       openIfNew?: boolean }) => {
@@ -2871,7 +2876,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(flashPerformanceRunData);
 
-  const flashDumpTensorData = vscode.commands.registerCommand(
+  const flashDumpTensorData = registerCommandWithTelemetry(
     COMMAND_FLASH_DUMP_TENSOR_DATA,
     async (options?: { focusIfNew?: boolean }) => {
       await operateTreeProvider.refreshDumpTensorReports(options);
@@ -2880,7 +2885,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(flashDumpTensorData);
 
-  const importDumpTensorBinFileCommand = vscode.commands.registerCommand(
+  const importDumpTensorBinFileCommand = registerCommandWithTelemetry(
     COMMAND_IMPORT_DUMP_TENSOR_BIN_FILE,
     async (uri?: vscode.Uri) => {
       try {

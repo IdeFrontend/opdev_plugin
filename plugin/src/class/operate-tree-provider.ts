@@ -31,6 +31,7 @@ import { dumpTensorMethods } from '@plugin/controller/dump-tensor-controller';
 import { viewService } from '@plugin/service/view-service';
 import { ensureEnvironmentScriptForOperateAction } from '@plugin/helpers/environment-script-guard';
 import type { CompileRunGateUiState } from '@plugin/helpers/operator-compile-run-gate';
+import { registerCommandWithTelemetry } from '@plugin/helpers/command-telemetry';
 import { appendLog } from '@plugin/helpers/output-channel';
 import { sanitizerDiagnosticsService } from '@plugin/service/sanitizer-diagnostics.service';
 import { runDataService } from '@plugin/service/run-data-service';
@@ -1640,7 +1641,7 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
    */
   private resolveSanitizerMessageCommandId(messageId: string): string {
     if (!this.sanitizerMessageCommandDisposables.has(messageId)) {
-      this.sanitizerMessageCommandDisposables.set(messageId, vscode.commands.registerCommand(
+      this.sanitizerMessageCommandDisposables.set(messageId, registerCommandWithTelemetry(
         stableCommandId(COMMAND_SIDEBAR_SANITIZER_MESSAGE_JUMP, messageId),
         async () => {
           await this.jumpToSanitizerMessage(messageId);
@@ -2742,7 +2743,7 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
     const key = `${filePath}\n${fileType}`;
 
     if (!this.performanceFileCommandDisposables.has(key)) {
-      this.performanceFileCommandDisposables.set(key, vscode.commands.registerCommand(
+      this.performanceFileCommandDisposables.set(key, registerCommandWithTelemetry(
         stableCommandId(COMMAND_SIDEBAR_PERFORMANCE_FILE_OPEN, key),
         async () => {
           await this.openPerformanceFile(filePath, fileType);
@@ -2767,7 +2768,7 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
     const key = `${filePath}\n${fileType}`;
 
     if (!this.dumpTensorFileCommandDisposables.has(key)) {
-      this.dumpTensorFileCommandDisposables.set(key, vscode.commands.registerCommand(
+      this.dumpTensorFileCommandDisposables.set(key, registerCommandWithTelemetry(
         stableCommandId(COMMAND_SIDEBAR_DUMP_TENSOR_FILE_OPEN, key),
         async () => {
           await this.openDumpTensorFile(filePath, fileType);
@@ -4016,7 +4017,7 @@ export class OperateTreeProvider implements vscode.TreeDataProvider<OperateNode>
       return;
     }
 
-    this.operatorToggleCommandDisposables.set(key, vscode.commands.registerCommand(
+    this.operatorToggleCommandDisposables.set(key, registerCommandWithTelemetry(
       stableCommandId(COMMAND_SIDEBAR_TOGGLE_OPERATOR, key),
       async () => {
         await this.toggleOperatorForPath(key);
