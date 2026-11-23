@@ -101,6 +101,7 @@ jest.mock('@plugin/domain', () => ({
 }));
 
 jest.mock('@plugin/domain/utils/debug-target', () => ({
+  ...jest.requireActual('@plugin/domain/utils/debug-target'),
   msdebugConfiguredTargetExists: jest.fn(() => true),
   getConfiguredDebugTarget: jest.fn(() => undefined),
   updateMsdebugTarget: jest.fn(),
@@ -109,6 +110,7 @@ jest.mock('@plugin/domain/utils/debug-target', () => ({
 jest.mock('@plugin/domain/utils/msdebug-env', () => ({ backfillMsdebugLibInEnvFile: jest.fn() }));
 
 jest.mock('@plugin/domain/utils/debug-config-resolver', () => ({
+  ...jest.requireActual('@plugin/domain/utils/debug-config-resolver'),
   isPythonDebugLaunchConfig: jest.fn(() => false),
   resolveDebugLaunchConfigName: jest.fn(() => 'msdebug'),
 }));
@@ -704,7 +706,16 @@ describe('taskMethods.runDebug', () => {
       .not.toHaveBeenCalled();
   });
 
-  it('starts a remote debug adapter and patches launch.json when no local NPU is available', async () => {
+  it.each([
+    [
+      'Python',
+      true,
+    ],
+    [
+      'native',
+      false,
+    ],
+  ])('starts remote %s debug and looks for a binary only for native targets', async (_kind, usePython) => {
     (startNpuHardwareProbe as jest.Mock)
       .mockResolvedValueOnce(false)
       .mockResolvedValueOnce(false);
@@ -712,6 +723,19 @@ describe('taskMethods.runDebug', () => {
       .mockResolvedValue(true);
     (executor.executeDetached as jest.Mock)
       .mockResolvedValue({ output: 'log line\n{"event":"ready","port":45678}' });
+    (resolveDebugLaunchConfigName as jest.Mock)
+      .mockReturnValue('remote-debug');
+    (updateMsdebugTarget as jest.Mock)
+      .mockResolvedValue({
+        status: 'noop',
+        reason: 'no_binary',
+      });
+
+    const pythonLaunch = {
+      cwd: '${remoteWorkspaceFolder}/build',
+      target: '/usr/local/bin/python',
+      targetArgs: ['${remoteWorkspaceFolder}/run.py'],
+    };
 
     await mkdir(path.join(tempRoot, '.vscode'), { recursive: true });
     await writeFile(
@@ -720,6 +744,7 @@ describe('taskMethods.runDebug', () => {
         configurations: [
           {
             name: 'remote-debug',
+            ...(usePython ? pythonLaunch : { target: '${remoteWorkspaceFolder}/build/op' }),
             remoteConfig: {
               host: 'old',
               port: 1,
@@ -743,7 +768,7 @@ describe('taskMethods.runDebug', () => {
         true,
       );
     expect(vscode.debug.startDebugging)
-      .toHaveBeenCalled();
+      .toHaveBeenCalledWith(vscode.workspace.workspaceFolders?.[0], 'remote-debug');
 
     const launchJson = JSON.parse(await readFile(path.join(tempRoot, '.vscode', 'launch.json'), 'utf8')) as {
       configurations: Array<{ remoteConfig: { host: string;
@@ -757,6 +782,20 @@ describe('taskMethods.runDebug', () => {
         port: 45678,
         remoteWorkspaceFolder: tempRoot,
       });
+
+    if (usePython) {
+      expect(launchJson.configurations[0])
+        .toMatchObject(pythonLaunch);
+      expect(updateMsdebugTarget).not.toHaveBeenCalled();
+      expect(vscode.window.showWarningMessage)
+        .not.toHaveBeenCalledWith('debug.autoAdaptNoBinary');
+    }
+    else {
+      expect(updateMsdebugTarget)
+        .toHaveBeenCalled();
+      expect(vscode.window.showWarningMessage)
+        .toHaveBeenCalledWith('debug.autoAdaptNoBinary');
+    }
   });
 
   it('aborts remote debug when launch.json has no remote-debug config to patch', async () => {

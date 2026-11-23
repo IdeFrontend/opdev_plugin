@@ -96,6 +96,8 @@ jest.mock('@plugin/service/config-service', () => ({
       .mockResolvedValue(true),
     writeOpDevtoolsDottedSettings: jest.fn()
       .mockResolvedValue(true),
+    clearOpDevtoolsWorkspaceSettings: jest.fn()
+      .mockResolvedValue(true),
   },
 }));
 
@@ -125,11 +127,7 @@ jest.mock('@plugin/service/workspace-detector-service', () => ({
       .mockResolvedValue(undefined),
     whenRegistrationReady: jest.fn()
       .mockResolvedValue(undefined),
-    scanOpsMeetAndOpsLists: jest.fn(() => ({
-      opsMeet: [],
-      opsList: [],
-      experimentalOpsList: [],
-    })),
+    refreshStandardCustomOperators: jest.fn(),
   },
 }));
 
@@ -141,6 +139,7 @@ jest.mock('@plugin/helpers/post-activate-bootstrap', () => ({
 }));
 
 jest.mock('@plugin/helpers/operator-project-workspace-config', () => ({
+  getFirstWorkspaceFolderPath: jest.fn(() => '/c/root'),
   getWorkspaceGenOpCommand: jest.fn(() => ''),
   readWorkspaceProjectTypeSetting: jest.fn(() => undefined),
 }));
@@ -173,6 +172,11 @@ import { whenPostActivateBootstrapReady } from '@plugin/helpers/post-activate-bo
 import { readWorkspaceProjectTypeSetting } from '@plugin/helpers/operator-project-workspace-config';
 import { OperatorProjectIconTheme } from '@plugin/class/operator-project-icon-theme';
 import { ProjectManager } from '@plugin/core/project/project-manager';
+import { resetCurrentProjectConfiguration } from '@plugin/service/config-reset-service';
+import { WorkspaceDetectorService } from '@plugin/service/workspace-detector-service';
+import {
+  readWorkspaceCache, updateFolderScanState,
+} from '@plugin/helpers/workspace-cache';
 
 const actualFs = jest.requireActual('fs') as typeof fs;
 
@@ -793,6 +797,7 @@ describe('welcomeMethods.createdProject (non-sub-operator and error paths)', () 
 describe('welcomeMethods.openProject', () => {
   let consoleWarnSpy: jest.SpyInstance;
   const mockIconTheme = { fireDecorationUpdate: jest.fn() };
+  const refreshStandardCustomOperators = WorkspaceDetectorService.refreshStandardCustomOperators as jest.Mock;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -825,6 +830,10 @@ describe('welcomeMethods.openProject', () => {
         .mockResolvedValue(undefined),
     });
     (projectService.init as jest.Mock).mockResolvedValue('1');
+    const { WorkspaceDetectorService: realDetector } =
+      jest.requireActual<typeof import('@plugin/service/workspace-detector-service')>('@plugin/service/workspace-detector-service');
+
+    refreshStandardCustomOperators.mockImplementation(realDetector.refreshStandardCustomOperators.bind(realDetector));
     showInformationMessage.mockResolvedValue('welcome.openInCurrentWindow');
     mockIconTheme.fireDecorationUpdate.mockClear();
     (OperatorProjectIconTheme.getInstance as jest.Mock).mockReturnValue(mockIconTheme);
@@ -851,6 +860,57 @@ describe('welcomeMethods.openProject', () => {
     expect(OperatorProjectDetector.detectOperatorProject)
       .not
       .toHaveBeenCalled();
+  });
+
+  it.each([
+    'ascend',
+    'standard-custom',
+    'reset',
+  ])('scans disk and replaces deleted experimental operators on startup (%s)', async (mode) => {
+    const workspacePath = '/c/root';
+    const deletedPath = path.join(workspacePath, 'experimental', 'math', 'op1');
+    const addedPath = path.join(workspacePath, 'experimental', 'math', 'op2');
+
+    actualFs.mkdirSync(addedPath, { recursive: true });
+    actualFs.writeFileSync(path.join(addedPath, 'CMakeLists.txt'), '');
+    await updateFolderScanState(workspacePath, {
+      opsMeet: [],
+      opsList: [],
+      experimentalOpsList: [
+        {
+          name: 'op1',
+          path: deletedPath,
+        },
+      ],
+    });
+    (getProjectByPath as jest.Mock).mockReturnValue(makeRoot({ project_type: mode === 'reset' ? 'ascend' : mode }));
+
+    if (mode === 'reset') {
+      showWarningMessage.mockResolvedValueOnce('extension.resetProjectConfigurationConfirmReset');
+      await resetCurrentProjectConfiguration();
+      expect(executeCommand)
+        .toHaveBeenCalledWith('workbench.action.reloadWindow');
+      expect(readWorkspaceCache(workspacePath).folders)
+        .toBeUndefined();
+      (getProjectByPath as jest.Mock).mockReturnValue(undefined);
+      (OperatorProjectDetector.detectOperatorProject as jest.Mock).mockResolvedValue({
+        isOperatorProject: true,
+        projectType: 'standard-custom',
+      });
+    }
+
+    await welcomeMethods.openProject({ projectPath: workspacePath }, true);
+
+    expect(refreshStandardCustomOperators)
+      .toHaveBeenCalledTimes(1);
+    expect(readWorkspaceCache(workspacePath).folders?.['/c/root'].experimentalOpsList)
+      .toEqual([
+        {
+          name: 'op2',
+          path: addedPath,
+          isCompiled: false,
+        },
+      ]);
   });
 
   it('warns but continues when the settings seeding of an existing project fails', async () => {
@@ -964,6 +1024,7 @@ describe('welcomeMethods.openProject', () => {
   });
 
   it('runs the full success flow for a fresh standard-custom project', async () => {
+    actualFs.mkdirSync(path.join('/c/root', 'math'), { recursive: true });
     (getProjectByPath as jest.Mock).mockReturnValue(undefined);
     (OperatorProjectDetector.detectOperatorProject as jest.Mock).mockResolvedValue({
       isOperatorProject: true,
@@ -1011,13 +1072,7 @@ describe('welcomeMethods.openProject', () => {
       isOperatorProject: true,
       projectType: 'standard-custom',
     });
-    const { WorkspaceDetectorService } = jest.requireMock('@plugin/service/workspace-detector-service') as {
-      WorkspaceDetectorService: { scanOpsMeetAndOpsLists: jest.Mock };
-    };
-
-    WorkspaceDetectorService.scanOpsMeetAndOpsLists.mockImplementation(() => {
-      throw new Error('scan exploded');
-    });
+    refreshStandardCustomOperators.mockRejectedValueOnce(new Error('scan exploded'));
 
     await welcomeMethods.openProject({
       projectPath: '/c/root',
@@ -1224,13 +1279,7 @@ describe('welcomeMethods.openProject', () => {
       isOperatorProject: true,
       projectType: 'standard-custom',
     });
-    const { WorkspaceDetectorService } = jest.requireMock('@plugin/service/workspace-detector-service') as {
-      WorkspaceDetectorService: { scanOpsMeetAndOpsLists: jest.Mock };
-    };
-
-    WorkspaceDetectorService.scanOpsMeetAndOpsLists.mockImplementation(() => {
-      throw 'scan exploded';
-    });
+    refreshStandardCustomOperators.mockRejectedValueOnce('scan exploded');
 
     await welcomeMethods.openProject({
       projectPath: '/c/root',

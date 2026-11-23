@@ -138,11 +138,7 @@ jest.mock('@plugin/service/workspace-detector-service', () => ({
   WorkspaceDetectorService: {
     detectAndRegisterWorkspace: jest.fn(),
     whenRegistrationReady: jest.fn(),
-    scanOpsMeetAndOpsLists: jest.fn(() => ({
-      opsMeet: [],
-      opsList: [],
-      experimentalOpsList: [],
-    })),
+    refreshStandardCustomOperators: jest.fn(),
   },
 }));
 

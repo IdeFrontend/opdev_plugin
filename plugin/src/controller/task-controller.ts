@@ -41,6 +41,7 @@ import { OperatorPluginRegistry } from '@plugin/domain/plugins/operator-plugin.r
 import { getCompileOptionForSelectedOperators } from '@plugin/helpers/compile-options';
 import {
   getConfiguredDebugTarget,
+  hasRemoteTorchLibraryLaunch,
   msdebugConfiguredTargetExists,
   updateMsdebugTarget,
   type MsdebugTargetPatchResult,
@@ -200,18 +201,20 @@ async function patchLaunchJsonForDebugSession(
   await backfillMsdebugLibInEnvFile(workspaceRoot);
 
   if (!isPythonDebugLaunchConfig(debugConfigName)) {
-    // C/C++ debug (msdebug / msdebug-cpu): auto-adapt the launch target to the built binary.
-    try {
-      const operator = await homeMethods.resolveDebugOperatorEntry();
-      const targetFile = operator
-        ? homeMethods.resolveBuildExampleTargetFile(operator.name)
-        : undefined;
-      const result = await updateMsdebugTarget(workspaceRoot, operator, targetFile);
+    if (debugConfigName !== 'remote-debug' || !hasRemoteTorchLibraryLaunch(workspaceRoot)) {
+      // C/C++ debug (msdebug / msdebug-cpu): auto-adapt the launch target to the built binary.
+      try {
+        const operator = await homeMethods.resolveDebugOperatorEntry();
+        const targetFile = operator
+          ? homeMethods.resolveBuildExampleTargetFile(operator.name)
+          : undefined;
+        const result = await updateMsdebugTarget(workspaceRoot, operator, targetFile);
 
-      await notifyMsdebugTargetPatchResult(result);
-    }
-    catch (e) {
-      console.warn('updateMsdebugTarget failed (continuing):', e);
+        await notifyMsdebugTargetPatchResult(result);
+      }
+      catch (e) {
+        console.warn('updateMsdebugTarget failed (continuing):', e);
+      }
     }
 
     // Never launch a debug session whose target binary is missing on disk: a debug build

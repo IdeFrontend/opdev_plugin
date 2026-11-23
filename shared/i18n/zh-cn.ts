@@ -41,6 +41,7 @@ export default {
   'welcome.genopRunning': '正在通过 build.sh --genop 生成算子…',
   'welcome.genopFellBack': 'build.sh --genop 未生成算子源码，已回退到模板脚手架生成。',
   'welcome.createDirOkCreateFilesError': '算子工程目录已创建，但创建算子文件时出错: {{error}}',
+  'project.remoteRunSettingsWriteFailed': '未能写入运行命令。',
   'welcome.createProjectFailed': '创建算子工程失败: {{error}}',
   'welcome.openProjectFailed': '打开算子工程失败: {{error}}',
   'welcome.createProjectDirFailed': '创建工程目录失败: {{error}}',

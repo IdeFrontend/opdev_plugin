@@ -15,7 +15,9 @@ import * as path from 'path';
 import i18nResource from '@shared/i18n';
 
 import { WebviewProvider } from './class/webview-provider';
-import { handleOperatorProjectDirectoryFile } from './class/webview-message-list';
+import {
+  handleOperatorProjectDirectoryFile, type CreateOperatorDirectoryRequest,
+} from './class/webview-message-list';
 import { CsvEditorProvider } from './class/csv-editor-provider';
 import { NpuRepEditorProvider } from './class/npu-rep-editor-provider';
 import { HomeTreeProvider } from './class/home-tree-provider';
@@ -250,7 +252,6 @@ import {
   subscribeCompileRunGateUiState,
 } from './helpers/task-method-dispatch';
 import type { QueueableActionType } from './helpers/operator-action-queue';
-import type { OperatorProjectViewIdValue } from '@shared/project-type-view-id';
 
 let extensionContext: vscode.ExtensionContext | undefined;
 
@@ -2244,15 +2245,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const createOptionsCommand = vscode.commands.registerCommand(
     COMMAND_CREATE_DIRECTORY,
     async (
-      data: {
-        createOperatorProjectDirectoryFileType: OperatorProjectViewIdValue;
-        subOperatorContext?: {
-          parentProjectPath: string;
-          opName: string;
-          outputPath: string;
-          skipFileGeneration?: boolean;
-        };
-      },
+      data: CreateOperatorDirectoryRequest,
       progress: vscode.Progress<{
         message?: string;
         increment?: number

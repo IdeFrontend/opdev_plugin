@@ -10,6 +10,7 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
+import { t } from 'i18next';
 
 import {
   RemotePathSearchParams,
@@ -44,6 +45,8 @@ import {
   getDevtoolConfigPath, getIdeSettingsFilePath, getLegacyUserDataDir, getLegacyWorkspaceConfigsFile,
 } from '@plugin/helpers/ide-config-dir';
 import { resolveWorkspaceRoot } from '@plugin/helpers/resolve-workspace-root';
+import { shellQuoteBash } from '@plugin/domain/utils/shell-env-exports';
+import { TORCH_LIBRARY_TEMPLATE } from '@plugin/domain/utils/debug-config-resolver';
 import {
   guardedPersistIdeSettingsFile, tryParseSettingsJsonc,
 } from '@plugin/helpers/ide-settings-persist';
@@ -573,7 +576,9 @@ export class ConfigService {
     // (e.g. runSanitizer reading sanitizer.toolType after saveSanitizerOptions —
     // without this sync, toolType falls back to the default npu-check on
     // A5 instead of the user-selected mssanitizer).
-    if (written && hasUpdates) {
+    const activeRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+
+    if (written && hasUpdates && (!workspaceRoot || (activeRoot && projectPathsEqual(root, activeRoot)))) {
       await ConfigService.syncConfigurationCache(updates);
     }
 
@@ -616,6 +621,7 @@ export class ConfigService {
     opType?: string,
     opPath: string = projectPath,
     templateName?: string,
+    remoteTorchLibrary = false,
   ): Promise<void> {
     try {
       const resolvedOpType = opType
@@ -646,10 +652,18 @@ export class ConfigService {
       // collection builds through ONE root operator, so the workspace-level
       // target keys are seeded from the root record's default paths.
 
-      // torch_library_template is special-cased with 'python ../run.py'.
-      const buildOpTargetFile = templateName === 'torch_library_template'
-        ? 'python ../run.py'
-        : paths.targetOpFile;
+      let buildOpTargetFile = paths.targetOpFile;
+
+      if (remoteTorchLibrary) {
+        const script = path.resolve(projectPath, 'run.py')
+          .split(path.sep)
+          .join('/');
+
+        buildOpTargetFile = `python ${/^[\w./:-]+$/.test(script) ? script : shellQuoteBash(script)}`;
+      }
+      else if (templateName === TORCH_LIBRARY_TEMPLATE) {
+        buildOpTargetFile = 'python ../run.py';
+      }
 
       const projectConfigs: LegacyConfigRow[] = [
         {
@@ -753,10 +767,33 @@ export class ConfigService {
       const cfg = getOpDevtoolsWorkspaceConfiguration(vscode.Uri.file(projectPath));
       const filteredWrites = ConfigService.filterPendingWritesByCurrentFile(writes, cfg, projectPath);
 
+      const deployKey = 'compileAndDeploy.buildConfig.deployCommandOrRunCommand';
+      const settingsPath = getIdeSettingsFilePath(projectPath);
+      const fullDeployKey = toFullDottedKey(deployKey);
+
+      if (remoteTorchLibrary) {
+        const currentSettings = flattenOpDevtoolsRoot(readSettingsJsonFile(settingsPath));
+
+        if (fullDeployKey in currentSettings) {
+          delete filteredWrites[deployKey];
+        }
+        else {
+          filteredWrites[deployKey] = buildOpTargetFile;
+        }
+      }
+
       await this.writeOpDevtoolsDottedSettings(filteredWrites, projectPath);
+
+      if (remoteTorchLibrary && !(fullDeployKey in readSettingsJsonFile(settingsPath))) {
+        throw new Error(`${settingsPath}: ${t('project.remoteRunSettingsWriteFailed')}`);
+      }
     }
     catch (error) {
       console.warn(`[ensureOpDevtoolsSettingsSeeded] failed: ${error instanceof Error ? error.message : String(error)}`);
+
+      if (remoteTorchLibrary) {
+        throw error;
+      }
     }
   }
 

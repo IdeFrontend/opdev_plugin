@@ -26,6 +26,7 @@ import {
 import { SettingsLoader } from '@plugin/service/settings-loader';
 import { workbenchViewContainerCommand } from '@shared/flavor';
 import { focusOpsOperateViewContainer } from '@plugin/helpers/focus-ops-operate';
+import { TORCH_LIBRARY_TEMPLATE } from '@plugin/domain/utils/debug-config-resolver';
 
 function normalizeViewIdToProjectType(id: OperatorProjectViewIdValue): string {
   switch (id) {
@@ -110,18 +111,22 @@ const webviewMessageList: messageItem[] = [
 // Create operator project by view id:
 // - CANN / PYASC / TRITON create from template
 // - STANDARD_CUSTOM creates prototype first, then project
+export type CreateOperatorDirectoryRequest = {
+  createOperatorProjectDirectoryFileType: OperatorProjectViewIdValue;
+  newProject?: {
+    projectPath: string;
+    templateName?: string;
+  };
+  subOperatorContext?: {
+    parentProjectPath: string;
+    opName: string;
+    outputPath: string;
+    skipFileGeneration?: boolean;
+  };
+};
+
 export async function handleOperatorProjectDirectoryFile(
-  message:
-    | {
-      createOperatorProjectDirectoryFileType: OperatorProjectViewIdValue;
-      subOperatorContext?: {
-        parentProjectPath: string;
-        opName: string;
-        outputPath: string;
-        skipFileGeneration?: boolean;
-      };
-    }
-    | undefined,
+  message: CreateOperatorDirectoryRequest | undefined,
   _that: unknown,
   progress: vscode.Progress<{ message?: string;
     increment?: number }>,
@@ -146,7 +151,9 @@ export async function handleOperatorProjectDirectoryFile(
   // Get extension context to read templateName
   const context = (globalThis as unknown as { extensionContext: vscode.ExtensionContext })
     .extensionContext;
-  const templateName = context.globalState.get<string>('templateName');
+  const templateName = message.newProject
+    ? message.newProject.templateName
+    : context.globalState.get<string>('templateName');
 
   console.log('handleOperatorProjectDirectoryFile: createOperatorProjectDirectoryFileType:', message.createOperatorProjectDirectoryFileType);
   console.log('handleOperatorProjectDirectoryFile: templateName:', templateName);
@@ -169,7 +176,8 @@ export async function handleOperatorProjectDirectoryFile(
         console.log('Start creating operator prototype (type 1)...');
         // Note: The project has been initialized in createdProject and does not need to be initialized again here.
         const pm = ProjectManager.getInstance();
-        const opName = pm.projectPath ? path.basename(pm.projectPath) : undefined;
+        const projectPath = message.newProject?.projectPath ?? pm.projectPath;
+        const opName = projectPath ? path.basename(projectPath) : undefined;
 
         console.log('Start creating operator prototype...');
 
@@ -178,11 +186,17 @@ export async function handleOperatorProjectDirectoryFile(
           opType: 'cann',
           templateName,
           opName,
+          ...(message.newProject
+            ? {
+              projectPath,
+              configureRemoteTorchLibrary: templateName === TORCH_LIBRARY_TEMPLATE,
+            }
+            : {}),
         });
         console.log('Operator prototype creation completed');
 
         // Clean templateName
-        if (templateName) {
+        if (!message.newProject && templateName) {
           context.globalState.update('templateName', undefined);
         }
 

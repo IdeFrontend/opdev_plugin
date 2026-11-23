@@ -30,6 +30,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { CreatedProjectParams } from '@shared/api-types';
+import { SETTINGS_PREFIX } from '@shared/flavor';
 
 import {
   creationCommandDispatcher,
@@ -63,7 +64,7 @@ function liveSettingsConfig(settingsFile: string): {
       return store[key];
     }
 
-    const dotted = `op-devtools.${key}`;
+    const dotted = `${SETTINGS_PREFIX}.${key}`;
 
     return dotted in store ? store[dotted] : undefined;
   };
@@ -120,8 +121,8 @@ describe('torch_library creation reproduces the base python ../run.py seeds', ()
         const settingsPath = path.join(projectDir, '.vscode', 'settings.json');
         const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
 
-        deployTarget = settings['op-devtools.compileAndDeploy.buildConfig.deployCommandOrRunCommand'];
-        projectTypeSetting = settings['op-devtools.projectType'];
+        deployTarget = settings[`${SETTINGS_PREFIX}.compileAndDeploy.buildConfig.deployCommandOrRunCommand`];
+        projectTypeSetting = settings[`${SETTINGS_PREFIX}.projectType`];
 
         const cachePath = path.join(projectDir, '.vscode', 'cache.json');
         const cache = JSON.parse(fs.readFileSync(cachePath, 'utf8')) as {
@@ -190,5 +191,193 @@ describe('torch_library creation reproduces the base python ../run.py seeds', ()
       .toBeDefined();
     expect(sanitizerCommand)
       .toContain('python ../run.py');
+  });
+});
+
+describe('split-environment torch_library creation', () => {
+  const deployKey = `${SETTINGS_PREFIX}.compileAndDeploy.buildConfig.deployCommandOrRunCommand`;
+
+  afterEach(() => {
+    jest.dontMock('@plugin/helpers/remote-command');
+    jest.dontMock('i18next');
+  });
+
+  it.each([
+    'split',
+    'not-split',
+    'preconfigured',
+    'other-template',
+  ])('generates and preserves the correct project configuration for %s', async (scenario) => {
+    const torchLibrary = scenario !== 'other-template';
+    const split = torchLibrary && scenario !== 'not-split';
+    const preconfigured = scenario === 'preconfigured';
+    const getRemoteToolConfig = jest.fn()
+      .mockResolvedValue(split
+        ? {
+          host: '10.1.2.3',
+          series: 'a3',
+        }
+        : { host: '10.1.2.3' });
+    const buildRemoteExecCommand = jest.fn();
+    const dispatch = creationCommandDispatcher();
+    const projectName = 'op967886';
+    const customSettings = { [deployKey]: 'python custom.py' };
+    const customLaunch = {
+      configurations: [
+        {
+          name: 'remote-debug',
+          target: '/custom/python',
+        },
+      ],
+    };
+    const snapshot = await runLifecycleCase({
+      setup: (root) => {
+        setupCreationCase(root, 'cann');
+        const configDir = path.join(root, 'new workspace', projectName, '.arts');
+
+        if (preconfigured) {
+          fs.mkdirSync(configDir, { recursive: true });
+          fs.writeFileSync(path.join(configDir, 'settings.json'), JSON.stringify(customSettings));
+          fs.writeFileSync(path.join(configDir, 'launch.json'), JSON.stringify(customLaunch));
+        }
+      },
+      onCommand: dispatch,
+      run: async (ctx) => {
+        jest.doMock('@plugin/helpers/remote-command', () => ({
+          ...jest.requireActual('@plugin/helpers/remote-command'),
+          getRemoteToolConfig,
+          buildRemoteExecCommand,
+        }));
+        jest.doMock('i18next', () => ({ t: (key: string) => key }));
+        const vscode = requireFresh<typeof import('vscode')>('vscode');
+        const env = vscode.env as { uriScheme: string };
+        const previousScheme = env.uriScheme;
+
+        env.uriScheme = 'codearts';
+        const oldWorkspaceConfig = liveSettingsConfig(path.join(ctx.root, 'old-settings.json'));
+        const config = vscode.workspace.getConfiguration as jest.Mock;
+
+        oldWorkspaceConfig.inspect.mockImplementation((key: string) => split && key === 'compileAndDeploy.buildConfig.deployCommandOrRunCommand'
+          ? {
+            key,
+            workspaceValue: 'old-workspace-binary',
+          }
+          : undefined);
+        config.mockReturnValue(oldWorkspaceConfig);
+        const info = vscode.window.showInformationMessage as jest.Mock;
+
+        info.mockImplementation((message: string) => Promise.resolve(message === 'welcome.chooseOpenMode' ? 'welcome.openInCurrentWindow' : undefined));
+
+        try {
+          const { welcomeMethods } = requireFresh<typeof import('@plugin/controller/welcome-controller')>('@plugin/controller/welcome-controller');
+          const projectPath = path.join(ctx.root, 'new workspace');
+          const configDir = path.join(projectPath, projectName, '.arts');
+          const settingsPath = path.join(configDir, 'settings.json');
+          const launchPath = path.join(configDir, 'launch.json');
+          const executeCommand = vscode.commands.executeCommand as jest.Mock;
+
+          let configsReadyBeforeOpen = false;
+
+          executeCommand.mockImplementation(async (command: string, ...args: unknown[]) => {
+            if (command === 'vscode.openFolder') {
+              configsReadyBeforeOpen = fs.existsSync(settingsPath) && fs.existsSync(launchPath);
+            }
+
+            return dispatch(command, args);
+          });
+          await welcomeMethods.createdProject({
+            projectPath,
+            projectName,
+            createOperatorProjectDictoryFileType: 1,
+            templateName: torchLibrary ? 'torch_library_template' : 'hello_world',
+          });
+
+          const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+          const launch = JSON.parse(fs.readFileSync(launchPath, 'utf8'));
+          const script = path.join(projectPath, projectName, 'run.py')
+            .replace(/\\/g, '/');
+
+          const expectedRunCommand = preconfigured ? 'python custom.py' : `python '${script}'`;
+
+          expect(settings[deployKey])
+            .toBe(split
+              ? expectedRunCommand
+              : torchLibrary ? 'python ../run.py' : path.join(projectPath, projectName, 'build', projectName));
+
+          if (preconfigured) {
+            expect(launch)
+              .toEqual(customLaunch);
+          }
+          else {
+            const remote = launch.configurations.find((item: { name: string }) => item.name === 'remote-debug');
+
+            expect(remote)
+              .toMatchObject(split
+                ? {
+                  cwd: '${remoteWorkspaceFolder}/build',
+                  target: '/usr/local/bin/python',
+                  targetArgs: ['${remoteWorkspaceFolder}/run.py'],
+                  remoteConfig: {
+                    host: '10.1.2.3',
+                    port: 55555,
+                    remoteWorkspaceFolder: path.join(projectPath, projectName),
+                  },
+                }
+                : {
+                  cwd: '${remoteWorkspaceFolder}',
+                  target: '${remoteWorkspaceFolder}/build/${workspaceFolderBasename}',
+                });
+            expect(launch.configurations.find((item: { name: string }) => item.name === 'msdebug-python'))
+              .toMatchObject({
+                type: 'msdebug-mi',
+                targetArgs: ['${workspaceFolder}/run.py'],
+              });
+          }
+
+          expect(executeCommand)
+            .toHaveBeenCalledWith('vscode.openFolder', expect.anything(), expect.anything());
+          expect(configsReadyBeforeOpen)
+            .toBe(true);
+          expect(oldWorkspaceConfig.update).not.toHaveBeenCalled();
+
+          if (split && !preconfigured) {
+            const projectRoot = path.join(projectPath, projectName);
+
+            config.mockReturnValue(liveSettingsConfig(settingsPath));
+            const {
+              getRunCommand,
+              getSimulateCommand,
+              getOnBoardCommand,
+              resolveBuildOpBaseContext,
+              resolveBuildExampleBaseContext,
+              resolveSimulateBaseContext,
+              resolveOnBoardBaseContext,
+            } = requireFresh<typeof import('@plugin/domain')>('@plugin/domain');
+            const example = resolveBuildExampleBaseContext(projectRoot);
+
+            for (const command of [
+              getRunCommand(resolveBuildOpBaseContext(projectRoot)),
+              getSimulateCommand(resolveSimulateBaseContext(projectRoot), example),
+              getOnBoardCommand(resolveOnBoardBaseContext(projectRoot), example),
+            ]) {
+              expect(command)
+                .toContain(expectedRunCommand);
+            }
+          }
+        }
+        finally {
+          env.uriScheme = previousScheme;
+        }
+      },
+    });
+
+    expect(getRemoteToolConfig)
+      .toHaveBeenCalledTimes(torchLibrary ? 1 : 0);
+
+    expect(buildRemoteExecCommand).not.toHaveBeenCalled();
+
+    expect(snapshot.messages.filter((message) => message.kind === 'warning')
+      .map((message) => message.text))
+      .toEqual([]);
   });
 });

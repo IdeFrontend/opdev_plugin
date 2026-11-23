@@ -14,10 +14,11 @@ import { sanitizerTargetKeyForOp } from '@plugin/domain/models/op-record';
 import * as fs from 'fs';
 import { CommandExecutor } from '@plugin/class/command-options';
 import { ProjectManager } from '@plugin/core/project/project-manager';
-import { projectService } from '@plugin/service/project-service';
+import {
+  projectService, type OperatorGenerationParams,
+} from '@plugin/service/project-service';
 import {
   CreateOpsParams,
-  CreateOpsByPrototypeParams,
   CreatedProjectParams,
   OpenProjectParams,
 } from '@shared/api-types';
@@ -38,7 +39,6 @@ import {
 import {
   appendOperatorToFolderScanState,
   readWorkspaceCache,
-  updateFolderScanState,
   updateWorkspaceCache,
 } from '@plugin/helpers/workspace-cache';
 import { isSubOperatorCreation } from '@plugin/domain/utils/sub-operator-creation';
@@ -54,6 +54,10 @@ import {
 } from '@plugin/domain/utils/genop-command';
 import { COMMAND_CREATE_DIRECTORY } from '@plugin/constants';
 import { buildOpenFolderWindowOptions } from '@plugin/helpers/open-folder-window-options';
+import {
+  isStandardCustomProjectType, OperatorProjectViewId,
+} from '@shared/project-type-view-id';
+import { TORCH_LIBRARY_TEMPLATE } from '@plugin/domain/utils/debug-config-resolver';
 
 // Auxiliary function: get extension context
 function getExtensionContext(): vscode.ExtensionContext {
@@ -206,6 +210,19 @@ async function ensureProjectIdeConfigAndSettings(
   }
 }
 
+async function refreshOperatorList(projectPath: string, projectType?: string | null): Promise<void> {
+  if (!isStandardCustomProjectType(projectType)) {
+    return;
+  }
+
+  try {
+    await WorkspaceDetectorService.refreshStandardCustomOperators(projectPath);
+  }
+  catch (error) {
+    console.warn(`[openProject] Failed to detect operator info: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 export const welcomeMethods = {
   /**
    * Create an operator project
@@ -220,7 +237,7 @@ export const welcomeMethods = {
    * Create operators through prototypes
    * @param params - parameters
    */
-  async createOpsByPrototype(params: CreateOpsByPrototypeParams): Promise<void> {
+  async createOpsByPrototype(params: OperatorGenerationParams): Promise<void> {
     // The structure comes from OpGeneratorFactory and the default settings from
     // ConfigService.ensureOpDevtoolsSettingsSeeded.
     await projectService.createOpsByPrototype(params);
@@ -233,8 +250,6 @@ export const welcomeMethods = {
   async createdProject(params: CreatedProjectParams): Promise<void> {
     try {
       await whenPostActivateBootstrapReady();
-
-      const context = getExtensionContext();
 
       vscode.window.showInformationMessage(t('welcome.initializing'));
 
@@ -447,14 +462,17 @@ export const welcomeMethods = {
 
       console.log('vscode.openFolder, opening new directory', localUri);
 
-      // Show creation success message
-      vscode.window.showInformationMessage(t('welcome.projectCreated', { name: params.projectName }));
+      const isTorchLibraryCreation = params.createOperatorProjectDictoryFileType === OperatorProjectViewId.CANN
+        && params.templateName === TORCH_LIBRARY_TEMPLATE;
 
-      await ensureLaunchJsonExists(fullProjectPath);
+      if (!isTorchLibraryCreation) {
+        vscode.window.showInformationMessage(t('welcome.projectCreated', { name: params.projectName }));
+        await ensureLaunchJsonExists(fullProjectPath);
+      }
 
       // Save templateName to globalState for subsequent use
-      if (params.templateName) {
-        context.globalState.update('templateName', params.templateName);
+      if (!isTorchLibraryCreation && params.templateName) {
+        getExtensionContext().globalState.update('templateName', params.templateName);
       }
 
       // Execute the command to create an operator file
@@ -481,6 +499,14 @@ export const welcomeMethods = {
               {
                 createOperatorProjectDirectoryFileType:
                   params.createOperatorProjectDictoryFileType,
+                ...(isTorchLibraryCreation
+                  ? {
+                    newProject: {
+                      projectPath: fullProjectPath,
+                      templateName: params.templateName,
+                    },
+                  }
+                  : {}),
                 ...(isSubOp && parentCollection
                   ? {
                     subOperatorContext: {
@@ -499,6 +525,10 @@ export const welcomeMethods = {
           },
         );
         console.log('createdProject: create operator file command executed successfully');
+
+        if (isTorchLibraryCreation) {
+          vscode.window.showInformationMessage(t('welcome.projectCreated', { name: params.projectName }));
+        }
       }
       catch (error) {
         console.error('createdProject: failed to execute create operator file command:', error);
@@ -582,11 +612,11 @@ export const welcomeMethods = {
           console.warn(`[openProject] Settings seeding failed: ${error instanceof Error ? error.message : String(error)}`);
         }
 
-        if (!isFromSystem) {
-          await requestSidebarContextsRefresh();
+        if (isFromSystem) {
+          await refreshOperatorList(existingProject.project_path, existingProject.project_type);
         }
-
-        if (!isFromSystem) {
+        else {
+          await requestSidebarContextsRefresh();
           openFolderFn(params.projectPath);
         }
 
@@ -675,36 +705,14 @@ export const welcomeMethods = {
 
       await pm.checkVscode();
 
+      await refreshOperatorList(projectFullPath, rootDetection.projectType);
+
       if (!isFromSystem) {
         await requestSidebarContextsRefresh();
       }
 
       if (!isFromSystem) {
         await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
-      }
-
-      // If it is a standard custom operator, scan the operator collection and operator
-      // and persist the scan state into the workspace cache (do not create a new projects item for it)
-      if (rootDetection.projectType === OperatorProjectType.STANDARD_CUSTOM) {
-        try {
-          console.log('[openProject] Standard custom operators detected, scanning operator groups and operators...');
-          const {
-            opsMeet, opsList, experimentalOpsList,
-          } = WorkspaceDetectorService.scanOpsMeetAndOpsLists(projectFullPath);
-
-          console.log(`[openProject] Operator group list: ${opsMeet.map((m) => m.name)
-            .join(', ')}`);
-          console.log(`[openProject] Regular operators: ${opsList.length}, experimental operators: ${experimentalOpsList.length}`);
-          await updateFolderScanState(projectFullPath, {
-            opsMeet,
-            opsList,
-            experimentalOpsList,
-          });
-          console.log(`[openProject] Stored ${opsMeet.length} operator groups, ${opsList.length} regular operators, and ${experimentalOpsList.length} experimental operators`);
-        }
-        catch (error) {
-          console.warn(`[openProject] Failed to detect operator info: ${error instanceof Error ? error.message : String(error)}`);
-        }
       }
 
       // normalized path

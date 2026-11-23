@@ -53,7 +53,9 @@ import {
   getProjectByPath,
   normalizeProjectPath,
 } from '@plugin/domain/models/project-model';
-import { resetWorkspaceCacheChainsForTest } from '@plugin/helpers/workspace-cache';
+import {
+  readWorkspaceCache, resetWorkspaceCacheChainsForTest,
+} from '@plugin/helpers/workspace-cache';
 import { WorkspaceDetectorService } from '@plugin/service/workspace-detector-service';
 import { ConfigService } from '@plugin/service/config-service';
 
@@ -204,15 +206,27 @@ describe('WorkspaceDetectorService real scan (standard custom)', () => {
       .toBe(false);
   });
 
-  it('preserves compiled state and stale entries across rescans', async () => {
+  it('prunes deleted operators and retains state for existing operators across rescans', async () => {
     scaffoldStandardCustomRoot(workspacePath);
     const addPath = path.join(workspacePath, 'math', 'add');
     const stalePath = path.join(workspacePath, 'math', 'gone');
     const expPath = path.join(workspacePath, 'experimental', 'npu_ops_math_ext', 'expop');
+    const staleExpPath = path.join(workspacePath, 'experimental', 'npu_ops_math_ext', 'gone_exp');
+    const manualPath = path.join(workspacePath, 'experimental', 'zzz', 'op1');
 
     fs.mkdirSync(path.join(workspacePath, '.vscode'), { recursive: true });
     fs.writeFileSync(path.join(workspacePath, '.vscode', 'cache.json'), JSON.stringify({
       schemaVersion: 1,
+      project: {
+        selectedOperatorPaths: [
+          expPath,
+          staleExpPath,
+        ],
+        compiledOpPaths: {
+          [addPath]: true,
+          [stalePath]: true,
+        },
+      },
       folders: {
         [rootKey]: {
           opsMeet: [],
@@ -239,6 +253,15 @@ describe('WorkspaceDetectorService real scan (standard custom)', () => {
               path: expPath,
               isCompiled: true,
             },
+            {
+              name: 'gone_exp',
+              path: staleExpPath,
+              isCompiled: true,
+            },
+            {
+              name: 'op1',
+              path: manualPath,
+            },
           ],
         },
       },
@@ -259,18 +282,22 @@ describe('WorkspaceDetectorService real scan (standard custom)', () => {
           name: 'mul',
           isCompiled: false,
         }),
-        expect.objectContaining({
-          name: 'gone',
-          isCompiled: true,
-        }),
       ]));
+    expect(state.opsList.map((operator) => operator.name))
+      .not.toContain('gone');
     expect(state.experimentalOpsList)
       .toEqual([
         expect.objectContaining({
           name: 'expop',
           isCompiled: true,
         }),
+        expect.objectContaining({ name: 'op1' }),
       ]);
+    expect(readWorkspaceCache(workspacePath).project)
+      .toEqual({
+        selectedOperatorPaths: [expPath],
+        compiledOpPaths: { [addPath]: true },
+      });
   });
 
   it('skips detection when the root record already matches the stored type', async () => {

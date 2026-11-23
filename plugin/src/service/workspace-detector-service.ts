@@ -107,7 +107,7 @@ export class WorkspaceDetectorService {
     // DB record (settings + cache.json only).
     await ConfigService.writeOpDevtoolsDottedSettings({ projectType: storedProjectType }, rootPath);
 
-    await this.scanStandardCustomOperators(rootPath);
+    await this.refreshStandardCustomOperators(rootPath);
   }
 
   /**
@@ -206,9 +206,9 @@ export class WorkspaceDetectorService {
    * Scan standard custom operators (special rules)
    * Only scans collections (ops_meet) and operators (ops_list/experimental_ops_list), updates the
    * workspace cache scan state (folders[rootKey]).
-   * `isCompiled` of previously scanned operators is preserved (sticky).
+   * Retains compiled state and cached operators whose directories still exist, including manual entries.
    */
-  private static async scanStandardCustomOperators(workspacePath: string): Promise<void> {
+  static async refreshStandardCustomOperators(workspacePath: string): Promise<void> {
     console.log('[scanStandardCustomOperators] Scanning operator collections and operators...');
     const {
       opsMeet,
@@ -244,6 +244,22 @@ export class WorkspaceDetectorService {
           experimentalOpsList: mergedExperimentalOpsList,
         },
       };
+
+      if (cache.project) {
+        const operatorKeys = new Set([
+          ...mergedOpsList,
+          ...mergedExperimentalOpsList,
+        ]
+          .map((operator) => normalizeProjectPath(operator.path)));
+        const isListed = (operatorPath: string) => operatorKeys.has(normalizeProjectPath(operatorPath));
+
+        cache.project.selectedOperatorPaths = (cache.project.selectedOperatorPaths ?? []).filter(isListed);
+
+        if (cache.project.compiledOpPaths) {
+          cache.project.compiledOpPaths = Object.fromEntries(Object.entries(cache.project.compiledOpPaths)
+            .filter(([operatorPath]) => isListed(operatorPath)));
+        }
+      }
     });
     console.log(`[scanStandardCustomOperators] Updated: ${opsMeet.length} collections, ${opsList.length} operators, ${experimentalOpsList.length} experimental`);
   }
@@ -273,7 +289,8 @@ export class WorkspaceDetectorService {
 
     for (const existingOperator of existingOperators) {
       if (!mergedOperators.some((operator) =>
-        projectPathsEqual(operator.path, existingOperator.path))) {
+        projectPathsEqual(operator.path, existingOperator.path))
+      && this.isCachedOperatorDirectoryPresent(existingOperator.path)) {
         mergedOperators.push(existingOperator);
       }
     }
@@ -293,5 +310,17 @@ export class WorkspaceDetectorService {
     });
 
     return mergedOperators;
+  }
+
+  private static isCachedOperatorDirectoryPresent(operatorPath: string): boolean {
+    try {
+      return fs.statSync(operatorPath, { throwIfNoEntry: false })
+        ?.isDirectory() ?? false;
+    }
+    catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+
+      return code !== 'ENOENT' && code !== 'ENOTDIR';
+    }
   }
 }
