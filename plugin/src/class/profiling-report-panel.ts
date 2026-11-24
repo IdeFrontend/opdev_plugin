@@ -85,6 +85,11 @@ function formatCollectedAt(value: unknown): string {
     + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+interface CannworkInvokeAgentResult {
+  sessionId?: string | null;
+  error?: string;
+}
+
 /** 内存态会话条目：宿主是会话状态的唯一来源，webview 只消费推送结果。 */
 interface CannbotSessionEntry {
   sessionId: string;
@@ -588,17 +593,10 @@ export class ProfilingReportPanel {
 isSim：${isSim}
 `;
 
-      // A freshly installed / lazy CANNWork may not be activated yet; without
-      // this its commands would not be registered.
-      await this.ensureCannworkActive();
-
-      const result = await vscode.commands
-        .executeCommand<{ sessionId?: string }>(CANN_ASSIST_INVOKE_AGENT, inputText);
-      const sessionId = toText(result?.sessionId);
-
+      const sessionId = await this.invokeCannworkAgent(inputText);
       const scope = toText(effective.scope);
 
-      if (this.filePath && sessionId && isCannbotScope(scope)) {
+      if (this.filePath && isCannbotScope(scope)) {
         this.cannbotSessions[scope] = {
           sessionId,
           status: 'running',
@@ -618,6 +616,25 @@ isSim：${isSim}
     }
   }
 
+  private async invokeCannworkAgent(inputText: string): Promise<string> {
+    await this.ensureCannworkActive();
+
+    const result = await vscode.commands
+      .executeCommand<CannworkInvokeAgentResult>(CANN_ASSIST_INVOKE_AGENT, inputText);
+
+    if (result?.error) {
+      throw new Error(result.error);
+    }
+
+    const sessionId = toText(result?.sessionId);
+
+    if (!sessionId.trim()) {
+      throw new Error(t('profilingReport.cannbotSessionMissing'));
+    }
+
+    return sessionId;
+  }
+
   /** 确保已安装的 cannwork 处于激活态（其命令在激活后才注册）。 */
   private async ensureCannworkActive(): Promise<void> {
     const cannwork = vscode.extensions.getExtension(CANNWORK_EXTENSION_ID);
@@ -627,11 +644,14 @@ isSim：${isSim}
     }
   }
 
-  /** 统一错误处理：命令未注册按"未安装 CANNWork"提示，其余透传详情。 */
+  /** 统一处理登录提示、安装提示和其他调用错误。 */
   private async reportCannbotError(error: unknown, command: string): Promise<void> {
     const detail = error instanceof Error ? error.message : String(error);
 
-    if (detail.includes(command) && detail.includes('not found')) {
+    if (command === CANN_ASSIST_INVOKE_AGENT && detail.includes('未登录 CANNWork')) {
+      await vscode.window.showWarningMessage(t('profilingReport.cannbotLoginRequired'));
+    }
+    else if (detail.includes(command) && detail.includes('not found')) {
       await vscode.window.showErrorMessage(t('profilingReport.cannbotNotInstalled'));
     }
     else {
@@ -872,8 +892,7 @@ isSim：${isSim}
 算子名称：${toText(effective.op_name)}
 `;
 
-      await this.ensureCannworkActive();
-      await vscode.commands.executeCommand(CANN_ASSIST_INVOKE_AGENT, inputText);
+      await this.invokeCannworkAgent(inputText);
     }
     catch (error) {
       await this.reportCannbotError(error, CANN_ASSIST_INVOKE_AGENT);

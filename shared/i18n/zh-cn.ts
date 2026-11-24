@@ -728,6 +728,8 @@ export default {
   'profilingReport.noData': '未加载性能分析数据。',
   'profilingReport.fetchFailed': '获取性能分析数据失败',
   'profilingReport.cannbotSent': '已将报告数据发送至 CANNWork',
+  'profilingReport.cannbotLoginRequired': '请先登录 CANNWork，再重试。',
+  'profilingReport.cannbotSessionMissing': 'CANNWork 未返回会话 ID',
   'profilingReport.cannbotFailed': '调用 CANNWork 失败：{{error}}',
   'profilingReport.cannbotNotInstalled': '调用"CANNWork 分析"功能失败，请确认 CANNWork 插件是否安装以及 CANNWork 版本是否正确：\n1、如 CANNWork 扩展插件未安装，请先在"扩展"中搜索并安装 "CANNWork"\n2、如 CANNWork 版本小于 2.0.0，请升级插件到最新版本',
   'profilingReport.hintsPublishedInProblems': '性能提示已发布到 Problems',
