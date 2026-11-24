@@ -52,6 +52,23 @@ Older intermediate screens and screenshots from the previous discussion guide ar
 - `op-devtools.companion.cannworkAutoInstall` controls the silent background install of the CANNWork companion extension (default `true`).
 - After a profiling or sanitizer run finishes, the report that run produced opens automatically.
 
+## Data and Telemetry
+
+Ascend C Toolkits collects usage data while it runs and sends it to the extension team to help improve the product and the development experience.
+
+**What is collected:** only the fact that a command (a feature entry point) was triggered — event `commandName`, property `commandName` holding the normalized command id. The VS Code telemetry framework adds the usual baseline properties (extension name and version, VS Code version, OS type and version). Operator source code, file paths, project names, terminal output, log content and user input are **not** collected.
+
+**Where it goes:** the team's Application Insights resource, used solely to measure how often each feature is used and to spot broken or unused entry points. It is not used for advertising and is not shared with third parties. Read the [privacy statement](https://www.microsoft.com/en-us/privacy/privacystatement) to learn more about how this data is handled.
+
+**How to disable it:** this extension respects the `telemetry.telemetryLevel` setting, like any other extension:
+
+- search for `telemetry.telemetryLevel` in Settings and set it to `off`; or
+- set `"telemetry.telemetryLevel": "off"` in `settings.json`.
+
+The change takes effect immediately: the extension disposes its reporter, so no further events are collected or sent, and every feature keeps working. Re-enabling the setting resumes reporting. The setting applies to all extensions; see the [VS Code telemetry documentation](https://code.visualstudio.com/docs/supporting/faq#_how-to-disable-telemetry-reporting) for details.
+
+If your organization restricts outbound data flows, distribute the setting through your configuration policy.
+
 ## Language
 
 The extension and web UI support **English** and **Simplified Chinese (zh-cn)**. The language follows the VS Code display language; run **Configure Display Language** from the Command Palette and restart VS Code.

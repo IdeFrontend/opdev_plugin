@@ -46,3 +46,9 @@ documentation lives under [`docs/`](./docs/README.md).
 |----------|---------|
 | [`msdebug-plugin-connection.md`](./msdebug-plugin-connection.md) | How terminal `msdebug` relates to OP DevTools + MindStudio Debug extension |
 | [`msdebug-triton-e2e.md`](./msdebug-triton-e2e.md) | Manual checklist confirming `msdebug` CLI parity with `msdebug-triton-npu` |
+
+## Telemetry & release hygiene
+
+| Document | Purpose |
+|----------|---------|
+| [`telemetry-key-hardening.md`](./telemetry-key-hardening.md) | Application Insights credential: threat model, build-time injection, rotation, server-side containment |

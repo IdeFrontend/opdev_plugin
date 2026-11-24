@@ -45,3 +45,9 @@
 |----------|---------|
 | [`msdebug-plugin-connection-zh.md`](./msdebug-plugin-connection-zh.md) | 终端 `msdebug` 与 OP DevTools + MindStudio Debug 扩展的关系 |
 | [`msdebug-triton-e2e-zh.md`](./msdebug-triton-e2e-zh.md) | 确认 `msdebug` CLI 与 `msdebug-triton-npu` 一致性的手动检查清单 |
+
+## 遥测与发布规范
+
+| 文档 | 用途 |
+|----------|---------|
+| [`telemetry-key-hardening-zh.md`](./telemetry-key-hardening-zh.md) | Application Insights 凭据：威胁模型、构建期注入、轮换流程、服务端兜底 |

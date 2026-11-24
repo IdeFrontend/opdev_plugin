@@ -6,7 +6,9 @@ import { KNOWN_FLAVOR_IDS } from '../flavors/schema';
 import {
   applyFlavor, restoreCommittedFlavorArtifacts,
 } from './apply-flavor';
-import { resolveVsixFileName } from './package-extension';
+import {
+  assertTelemetryKeyInjected, resolveVsixFileName,
+} from './package-extension';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
@@ -28,6 +30,10 @@ function packageFlavor(flavorId: string): string {
     cwd: REPO_ROOT,
     stdio: 'inherit',
   });
+
+  // `pnpm run compile` is the flavor's release build: a missing telemetry
+  // credential would ship a silently dead reporter, so stop here.
+  assertTelemetryKeyInjected();
 
   const manifest = readPackageManifest();
   const outName = resolveVsixFileName(manifest);

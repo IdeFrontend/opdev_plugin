@@ -90,6 +90,23 @@ git tag -a v1.1.0 -m "Add new export feature"
 git tag -a v1.0.1 -m "Fixed memory leak issue"
 ```
 
+## 数据与遥测
+
+Ascend C Toolkits 在运行过程中会收集插件的使用数据并上报，用于了解功能使用情况、改进产品功能与开发体验。
+
+**收集范围**：仅上报命令（功能入口）的触发情况——事件名 `commandName`，属性为规范化后的命令 ID。随事件附带的基础信息由 VS Code 遥测框架统一添加，包括插件名称与版本、VS Code 版本、操作系统类型与版本。**不收集**算子代码内容、文件路径、工程名称、终端输出、日志内容或用户输入。
+
+**用途与去向**：数据发送至插件团队维护的 Application Insights 遥测资源，仅用于统计各功能入口的使用频度、定位异常或低使用率入口，不用于广告投放，也不向第三方共享。关于数据如何被处理的更多说明，请参阅[隐私声明](https://www.microsoft.com/zh-cn/privacy/privacystatement)。
+
+**关闭方式**：本插件遵循 VS Code 的 `telemetry.telemetryLevel` 设置，与其它扩展一致：
+
+- 在设置中搜索 `telemetry.telemetryLevel`，改为 `off`；或
+- 在 `settings.json` 中配置 `"telemetry.telemetryLevel": "off"`。
+
+关闭后立即生效：插件会释放已创建的遥测上报器，不再收集、也不再发送任何事件，所有功能不受影响；重新开启后恢复上报。该设置对所有扩展生效，更多说明见 [VS Code 遥测文档](https://code.visualstudio.com/docs/supporting/faq#_how-to-disable-telemetry-reporting)。
+
+如所在组织对数据出域有额外要求，建议通过统一的设置策略分发上述配置。
+
 ## 相关资源
 
 - [算子样例仓ops-math](https://gitcode.com/cann/ops-math)

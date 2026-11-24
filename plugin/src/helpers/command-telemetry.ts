@@ -11,10 +11,14 @@ import TelemetryReporter from '@vscode/extension-telemetry';
 import * as vscode from 'vscode';
 
 /**
- * Application Insights instrumentation key. Command telemetry stays a no-op
- * while the key is empty; fill it in to enable command usage reporting.
+ * Environment variable that carries the Application Insights credential.
+ *
+ * It is deliberately absent from the repository: `scripts/build-extension.ts`
+ * reads it at bundle time and esbuild inlines it as `__TELEMETRY_KEY__`
+ * (see `plugin/src/types/build-constants.d.ts`). Releases get it from the CI
+ * secret store; a local build without it simply reports nothing.
  */
-const APPLICATION_INSIGHTS_KEY = 'b2e968eb-66e2-4373-98f1-537d72c77932';
+export const TELEMETRY_KEY_ENV = 'OPDEV_TELEMETRY_KEY';
 
 const COMMAND_NAME_EVENT = 'commandName';
 
@@ -26,47 +30,166 @@ const STABLE_COMMAND_ID_SUFFIX = /\.[0-9a-f]{16}$/;
 
 let reporter: TelemetryReporter | undefined;
 
+/** Reporter settings kept so telemetry can resume after the user re-enables it. */
+let reporterConfig: {
+  appName: string;
+  version: string;
+  key: string;
+} | undefined;
+
 /**
- * Create the telemetry reporter and hook its disposal into the extension.
+ * The host owns the consent decision: `telemetry.telemetryLevel` surfaces here
+ * as a boolean, and `undefined` on hosts that predate the setting means "on".
+ */
+function isTelemetryAllowed(): boolean {
+  return vscode.env.isTelemetryEnabled !== false;
+}
+
+function createReporter(): TelemetryReporter | undefined {
+  if (!reporterConfig || !isTelemetryAllowed()) {
+    return undefined;
+  }
+
+  try {
+    return new TelemetryReporter(reporterConfig.appName, reporterConfig.version, reporterConfig.key);
+  }
+  catch (error) {
+    console.warn('[telemetry] failed to initialize command telemetry', error);
+
+    return undefined;
+  }
+}
+
+function startReporting(): void {
+  if (!reporter) {
+    reporter = createReporter();
+  }
+}
+
+/** Drop the reporter so nothing is buffered while telemetry is off. */
+function stopReporting(): void {
+  const currentReporter = reporter;
+
+  reporter = undefined;
+  currentReporter?.dispose()
+    .catch(() => undefined);
+}
+
+/**
+ * Resolve the Application Insights credential used by the reporter.
+ *
+ * Priority: `process.env.OPDEV_TELEMETRY_KEY` first, then the value inlined at
+ * build time. The env var wins so QA can point an already-built bundle at a
+ * staging resource without rebuilding. An empty result keeps telemetry a no-op,
+ * which is the expected state for local/dev builds.
+ */
+export function resolveTelemetryKey(): string {
+  const envKey = process.env[TELEMETRY_KEY_ENV];
+
+  if (typeof envKey === 'string' && envKey.trim()) {
+    return normalizeTelemetryKey(envKey);
+  }
+
+  // `typeof` (not a direct read): the constant only exists after esbuild's
+  // `define` pass, and Jest loads this file as plain source.
+  const injected = typeof __TELEMETRY_KEY__ === 'string' ? __TELEMETRY_KEY__ : '';
+
+  return normalizeTelemetryKey(injected);
+}
+
+function normalizeTelemetryKey(rawKey: string): string {
+  let key = rawKey.trim();
+
+  // A credential copied out of a secret store or shell profile usually keeps
+  // its wrapping quotes, and the runtime env override can introduce them at any
+  // time. Strip that layer here too: keeping it would fail the format check
+  // below and silently disable reporting.
+  const quoted = key.length >= 2
+    && ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith('\'') && key.endsWith('\'')));
+
+  if (quoted) {
+    key = key.slice(1, -1)
+      .trim();
+  }
+
+  key = key.replace(/^\{|\}$/g, '')
+    .trim();
+
+  if (!key) {
+    return '';
+  }
+
+  // Accept both the legacy bare instrumentation key and the connection-string
+  // form. Rejecting garbage here turns an opaque reporter failure into a
+  // readable build/runtime warning.
+  const looksValid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key)
+    || /InstrumentationKey=/i.test(key)
+    || /IngestionEndpoint=/i.test(key);
+
+  if (!looksValid) {
+    console.warn(`[telemetry] ignoring malformed telemetry credential from ${TELEMETRY_KEY_ENV}`);
+
+    return '';
+  }
+
+  return key;
+}
+
+/**
+ * Create the telemetry reporter and keep it in sync with the user's consent.
+ *
+ * Nothing is created when the host reports telemetry as disabled, and a change
+ * to `telemetry.telemetryLevel` takes effect immediately: turning it off
+ * disposes the reporter (so no further events are collected) and turning it
+ * back on recreates it.
  * @param context VSCode extension context
- * @param instrumentationKey Overrides the built-in key (tests may pass one)
+ * @param instrumentationKey Overrides the resolved credential (tests may pass one)
  */
 export function initCommandTelemetry(
   context: vscode.ExtensionContext,
-  instrumentationKey: string = APPLICATION_INSIGHTS_KEY,
+  instrumentationKey: string = resolveTelemetryKey(),
 ): void {
-  if (vscode.env.isTelemetryEnabled === false) {
-    return;
-  }
-
   if (!instrumentationKey) {
     return;
   }
 
-  try {
-    const packageJSON = context.extension.packageJSON as {
-      publisher?: string;
-      name?: string;
-      version?: string;
-    };
+  const packageJSON = context.extension.packageJSON as {
+    publisher?: string;
+    name?: string;
+    version?: string;
+  };
 
-    reporter = new TelemetryReporter(
-      `${packageJSON.publisher}.${packageJSON.name}`,
-      String(packageJSON.version ?? ''),
-      instrumentationKey,
-    );
-    context.subscriptions.push({
-      dispose: () => {
-        reporter?.dispose()
-          .catch(() => undefined);
-        reporter = undefined;
-      },
-    });
-  }
-  catch (error) {
-    console.warn('[telemetry] failed to initialize command telemetry', error);
-    reporter = undefined;
-  }
+  reporterConfig = {
+    appName: `${packageJSON.publisher}.${packageJSON.name}`,
+    version: String(packageJSON.version ?? ''),
+    key: instrumentationKey,
+  };
+
+  // Re-initialization replaces the previous instance instead of leaking it.
+  stopReporting();
+  startReporting();
+
+  // Hosts that predate this event cannot signal a later change; there the
+  // `isTelemetryEnabled` check inside `createReporter` is all we get.
+  const onDidChangeTelemetryEnabled = vscode.env.onDidChangeTelemetryEnabled;
+
+  const consentSubscription = typeof onDidChangeTelemetryEnabled === 'function'
+    ? onDidChangeTelemetryEnabled((enabled: boolean) => {
+      if (enabled) {
+        startReporting();
+      }
+      else {
+        stopReporting();
+      }
+    })
+    : undefined;
+
+  context.subscriptions.push({
+    dispose: () => {
+      consentSubscription?.dispose();
+      stopReporting();
+    },
+  });
 }
 
 /**
@@ -74,7 +197,9 @@ export function initCommandTelemetry(
  * @param commandId Fully qualified command id that was triggered
  */
 export function trackCommand(commandId: string): void {
-  if (!reporter) {
+  // `isTelemetryAllowed` is redundant with the reporter's own guard, but it
+  // keeps consent authoritative here too if the toggle fires mid-batch.
+  if (!reporter || !isTelemetryAllowed()) {
     return;
   }
 
