@@ -13,6 +13,7 @@ const mockHandleThemeRequest = jest.fn(() => false);
 const mockCreateWebviewPanel = jest.fn();
 const mockShowErrorMessage = jest.fn();
 const mockShowInformationMessage = jest.fn();
+const mockShowWarningMessage = jest.fn();
 const mockExecuteCommand = jest.fn();
 const mockGetExtension = jest.fn();
 
@@ -61,6 +62,7 @@ jest.mock('vscode', () => {
       createWebviewPanel: mockCreateWebviewPanel,
       showErrorMessage: mockShowErrorMessage,
       showInformationMessage: mockShowInformationMessage,
+      showWarningMessage: mockShowWarningMessage,
     },
     commands: { executeCommand: mockExecuteCommand },
     extensions: { getExtension: mockGetExtension },
@@ -575,6 +577,66 @@ describe('ProfilingReportPanel', () => {
 
     expect(mockShowErrorMessage)
       .toHaveBeenCalledWith(`profilingReport.cannbotFailed:${JSON.stringify({ error: 'network down' })}`);
+    expect(mockShowInformationMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'cannbotRequest',
+    'performOptimization',
+  ])('prompts the user to sign in when %s returns a login error', async (command) => {
+    mockExecuteCommand.mockResolvedValueOnce({
+      sessionId: null,
+      error: '未登录 CANNWork，请先登录后再调用外部 Agent',
+    });
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+
+    emitReady(panel);
+    await flushAsyncActions();
+    panel.webview.postMessage.mockClear();
+
+    emitMessage(panel, {
+      command,
+      payload: { scope: 'summary' },
+    });
+    await flushAsyncActions();
+
+    expect(mockShowWarningMessage)
+      .toHaveBeenCalledWith('profilingReport.cannbotLoginRequired');
+    expect(mockShowInformationMessage).not.toHaveBeenCalled();
+    expect(mockShowErrorMessage).not.toHaveBeenCalled();
+    expect(panel.webview.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ command: 'cannbotSessionsChanged' }));
+    expect(storedData['profilingReport.cannbotSessions.v2'])
+      .toBeUndefined();
+  });
+
+  it.each([
+    [
+      'an error',
+      {
+        sessionId: null,
+        error: 'service unavailable',
+      },
+      'service unavailable',
+    ],
+    [
+      'a missing session ID',
+      { sessionId: null },
+      'profilingReport.cannbotSessionMissing',
+    ],
+  ])('does not confirm delivery when invokeAgent returns %s', async (_description, result, error) => {
+    mockExecuteCommand.mockResolvedValueOnce(result);
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    emitMessage(panels[0]!, {
+      command: 'cannbotRequest',
+      payload: { scope: 'summary' },
+    });
+    await flushAsyncActions();
+
+    expect(mockShowErrorMessage)
+      .toHaveBeenCalledWith(`profilingReport.cannbotFailed:${JSON.stringify({ error })}`);
     expect(mockShowInformationMessage).not.toHaveBeenCalled();
   });
 
