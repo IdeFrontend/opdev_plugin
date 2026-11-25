@@ -11,20 +11,37 @@ import * as vscode from 'vscode';
 import TelemetryReporter from '@vscode/extension-telemetry';
 
 import {
+  TELEMETRY_KEY_ENV,
   initCommandTelemetry,
   registerCommandWithTelemetry,
+  resolveTelemetryKey,
   trackCommand,
 } from '../../helpers/command-telemetry';
 
 jest.mock('vscode', () => ({
-  env: { isTelemetryEnabled: undefined },
+  env: {
+    isTelemetryEnabled: undefined,
+    onDidChangeTelemetryEnabled: jest.fn(() => ({ dispose: jest.fn() })),
+  },
   commands: { registerCommand: jest.fn(() => ({ dispose: jest.fn() })) },
 }));
 
 const mockRegisterCommand = (vscode.commands as unknown as { registerCommand: jest.Mock })
   .registerCommand;
 
+const mockOnDidChangeTelemetryEnabled = (vscode.env as unknown as {
+  onDidChangeTelemetryEnabled: jest.Mock;
+}).onDidChangeTelemetryEnabled;
+
 const reporterConstructor = TelemetryReporter as unknown as jest.Mock;
+
+/** Drive the `telemetry.telemetryLevel` event the extension subscribed to. */
+function emitTelemetryEnabledChange(enabled: boolean): void {
+  const calls = mockOnDidChangeTelemetryEnabled.mock.calls;
+  const listener = calls[calls.length - 1]?.[0] as ((value: boolean)=> void) | undefined;
+
+  listener?.(enabled);
+}
 
 function createMockContext(): vscode.ExtensionContext {
   return {
@@ -67,11 +84,11 @@ describe('command-telemetry', () => {
       expect(reporterConstructor).not.toHaveBeenCalled();
       expect(context.subscriptions)
         .toHaveLength(0);
+      expect(mockOnDidChangeTelemetryEnabled).not
+        .toHaveBeenCalled();
     });
 
-    it('does nothing when vscode telemetry is disabled', () => {
-      // vscode workspace at it (and its live settings) and create a
-      // sub-operator inside it.
+    it('does not create a reporter when vscode telemetry is disabled', () => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const vscodeMock = require('vscode') as { env: { isTelemetryEnabled?: boolean } };
       const context = createMockContext();
@@ -82,8 +99,11 @@ describe('command-telemetry', () => {
         initCommandTelemetry(context, 'test-key');
 
         expect(reporterConstructor).not.toHaveBeenCalled();
+        // Still subscribes: the user may enable telemetry later in the session.
+        expect(mockOnDidChangeTelemetryEnabled)
+          .toHaveBeenCalledTimes(1);
         expect(context.subscriptions)
-          .toHaveLength(0);
+          .toHaveLength(1);
       }
       finally {
         vscodeMock.env.isTelemetryEnabled = undefined;
@@ -111,8 +131,9 @@ describe('command-telemetry', () => {
       });
 
       expect(() => initCommandTelemetry(context, 'test-key')).not.toThrow();
+      // The consent listener stays registered so a later toggle can retry.
       expect(context.subscriptions)
-        .toHaveLength(0);
+        .toHaveLength(1);
       expect(warnSpy)
         .toHaveBeenCalled();
       warnSpy.mockRestore();
@@ -129,6 +150,124 @@ describe('command-telemetry', () => {
       trackCommand('some.command');
 
       expect(lastReporterInstance().sendTelemetryEvent).not.toHaveBeenCalled();
+    });
+
+    // The user's consent is authoritative: flipping telemetry.telemetryLevel
+    // must stop collection immediately, not just mark events as opted out.
+    it('stops collecting right after the user disables telemetry', () => {
+      const context = createMockContext();
+
+      initCommandTelemetry(context, 'test-key');
+      const activeReporter = lastReporterInstance();
+
+      emitTelemetryEnabledChange(false);
+
+      expect(activeReporter.dispose)
+        .toHaveBeenCalled();
+
+      trackCommand('ascend-c-toolkit.sidebar.build');
+
+      expect(activeReporter.sendTelemetryEvent).not
+        .toHaveBeenCalled();
+    });
+
+    it('resumes with a fresh reporter when the user re-enables telemetry', () => {
+      const context = createMockContext();
+
+      initCommandTelemetry(context, 'test-key');
+
+      emitTelemetryEnabledChange(false);
+      emitTelemetryEnabledChange(true);
+
+      const resumedReporter = lastReporterInstance();
+
+      trackCommand('ascend-c-toolkit.sidebar.run');
+
+      expect(reporterConstructor)
+        .toHaveBeenCalledWith('huawei.op-devtools', '1.1.78', 'test-key');
+      expect(resumedReporter.sendTelemetryEvent)
+        .toHaveBeenCalledWith('commandName', { commandName: 'ascend-c-toolkit.sidebar.run' });
+    });
+
+    it('releases the consent listener when the extension is disposed', () => {
+      const context = createMockContext();
+      const listenerDisposable = { dispose: jest.fn() };
+
+      mockOnDidChangeTelemetryEnabled.mockReturnValueOnce(listenerDisposable);
+      initCommandTelemetry(context, 'test-key');
+      context.subscriptions[0]?.dispose();
+
+      expect(listenerDisposable.dispose)
+        .toHaveBeenCalled();
+    });
+  });
+
+  describe('resolveTelemetryKey', () => {
+    const SAMPLE_KEY = '11111111-2222-3333-4444-555555555555';
+
+    afterEach(() => {
+      delete process.env[TELEMETRY_KEY_ENV];
+    });
+
+    it('is empty when no credential is injected or exported', () => {
+      expect(resolveTelemetryKey())
+        .toBe('');
+    });
+
+    it('uses the environment variable and trims surrounding whitespace', () => {
+      process.env[TELEMETRY_KEY_ENV] = `  ${SAMPLE_KEY}\n`;
+
+      expect(resolveTelemetryKey())
+        .toBe(SAMPLE_KEY);
+    });
+
+    it('accepts the connection-string form', () => {
+      const connectionString = `InstrumentationKey=${SAMPLE_KEY};IngestionEndpoint=https://example.invalid/`;
+
+      process.env[TELEMETRY_KEY_ENV] = connectionString;
+
+      expect(resolveTelemetryKey())
+        .toBe(connectionString);
+    });
+
+    it('rejects a malformed credential instead of building a broken reporter', () => {
+      const warnSpy = jest.spyOn(console, 'warn')
+        .mockImplementation(() => undefined);
+
+      process.env[TELEMETRY_KEY_ENV] = 'not-a-key';
+
+      expect(resolveTelemetryKey())
+        .toBe('');
+      expect(warnSpy)
+        .toHaveBeenCalled();
+      warnSpy.mockRestore();
+    });
+
+    // A secret pasted with its quotes used to survive into the bundle and fail
+    // the format check at activation: the extension looked configured but
+    // reported nothing. Quotes are wrappers, not part of the credential.
+    it('strips wrapping quotes from the environment variable', () => {
+      process.env[TELEMETRY_KEY_ENV] = `"${SAMPLE_KEY}"`;
+
+      expect(resolveTelemetryKey())
+        .toBe(SAMPLE_KEY);
+    });
+
+    it('strips wrapping braces from the environment variable', () => {
+      process.env[TELEMETRY_KEY_ENV] = `{${SAMPLE_KEY}}`;
+
+      expect(resolveTelemetryKey())
+        .toBe(SAMPLE_KEY);
+    });
+
+    it('leaves telemetry disabled when initialized without an explicit key', () => {
+      const context = createMockContext();
+
+      initCommandTelemetry(context);
+
+      expect(reporterConstructor).not.toHaveBeenCalled();
+      expect(context.subscriptions)
+        .toHaveLength(0);
     });
   });
 

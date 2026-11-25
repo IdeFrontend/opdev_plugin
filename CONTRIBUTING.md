@@ -78,7 +78,9 @@ Flavor scripts: `apply-flavor`, `apply-flavor:huawei`, `apply-flavor:ascend-c-to
 | `pnpm run compile:plugin` | Build only the plugin TypeScript (`plugin/src` → `out/`) |
 | `pnpm run watch` | Watch plugin sources and rebuild on change (with source maps). Run `restore-flavor` first if generated constants are out of sync. |
 | `pnpm run compile:debug` | Build with debug/source maps for extension debugging |
-| `pnpm run package` | Build and pack a `.vsix` for distribution |
+| `pnpm run package` | Build and pack a `.vsix` for distribution. Requires `OPDEV_TELEMETRY_KEY` in the environment (fails fast without it); use `package:debug` for a throwaway build — see [telemetry key hardening](./docs/design-docs/telemetry-key-hardening.md) |
+| `pnpm run verify:package` | One-shot local check: build with `OPDEV_TELEMETRY_KEY`, pack, then verify the artifact — run it as `OPDEV_TELEMETRY_KEY=<key> pnpm run verify:package` |
+| `pnpm run verify:vsix` | Check a packaged `.vsix`: credential inlined, build metadata not shipped; auto cross-checks the exported key, or `--expect-fingerprint <8-hex>` — see [telemetry key hardening](./docs/design-docs/telemetry-key-hardening.md) |
 | `pnpm run apply-flavor` | Apply the default flavor (`ascend-c-toolkit`) |
 | `pnpm run apply-flavor:huawei` | Switch manifest to Huawei OP DevTools (converts from any known flavor form) |
 | `pnpm run apply-flavor:ascend-c-toolkit` | Switch manifest to Ascend C Toolkits (see above) |

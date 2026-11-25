@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -10,6 +11,93 @@ const useSourcemap =
 const isWatch = process.argv.includes('--watch');
 const isReadable = process.argv.includes('--readable');
 
+/**
+ * Telemetry credential is injected from the environment, never from source.
+ *
+ * Distributes as an esbuild `define` so the value is inlined into
+ * `out/extension.js` and read by `plugin/src/helpers/command-telemetry.ts`.
+ * Absent/empty -> the bundle ships with telemetry disabled (all reporting is a
+ * no-op), which is the intended state for local and feature-branch builds.
+ */
+const TELEMETRY_KEY_ENV = 'OPDEV_TELEMETRY_KEY';
+
+/**
+ * Strip the wrappers that come along with a pasted credential: secret stores
+ * and shell profiles often keep the surrounding quotes, and a connection string
+ * copy brings its braces. Feeding those straight into `define` yields a bundle
+ * whose key can never pass the runtime format check — a release that looks
+ * healthy but reports nothing.
+ */
+function sanitizeTelemetryKey(raw: string): string {
+  let key = raw.trim();
+  const quoted = key.length >= 2
+    && ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith('\'') && key.endsWith('\'')));
+
+  if (quoted) {
+    key = key.slice(1, -1)
+      .trim();
+  }
+
+  return key.replace(/^\{|\}$/g, '')
+    .trim();
+}
+
+/** Same acceptance rules as the runtime (`plugin/src/helpers/command-telemetry.ts`). */
+function isValidTelemetryKey(key: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key)
+    || /InstrumentationKey=/i.test(key)
+    || /IngestionEndpoint=/i.test(key);
+}
+
+const rawTelemetryKey = (process.env[TELEMETRY_KEY_ENV] ?? '').trim();
+const normalizedTelemetryKey = sanitizeTelemetryKey(rawTelemetryKey);
+const telemetryKeyMalformed = normalizedTelemetryKey !== '' && !isValidTelemetryKey(normalizedTelemetryKey);
+
+// A malformed credential is treated as absent on purpose: packaging then fails
+// instead of shipping a bundle that cannot report, and the log says why.
+const telemetryKey = telemetryKeyMalformed ? '' : normalizedTelemetryKey;
+
+/**
+ * Non-reversible short digest of the credential, so a CI log can prove which
+ * key was baked in (`echo -n "$KEY" | sha256sum` locally) without exposing it.
+ */
+const telemetryKeyFingerprint = telemetryKey
+  ? createHash('sha256')
+    .update(telemetryKey)
+    .digest('hex')
+    .slice(0, 8)
+  : '';
+
+if (telemetryKeyMalformed) {
+  console.error(`[build-extension] ${TELEMETRY_KEY_ENV} does not look like an Application Insights credential `
+    + `(raw length ${rawTelemetryKey.length}, quotes and braces already stripped). `
+    + 'Expected a bare GUID or a connection string. Building WITHOUT telemetry so the mistake cannot ship silently.');
+}
+else if (!telemetryKey) {
+  console.warn(`[build-extension] ${TELEMETRY_KEY_ENV} is not set: this bundle reports no telemetry. `
+    + 'Release builds must export it (see docs/design-docs/telemetry-key-hardening.md).');
+}
+else {
+  console.log(`[build-extension] telemetry credential injected (sha256:${telemetryKeyFingerprint})`);
+}
+
+/**
+ * Record whether a credential was baked in, so packaging can refuse to publish
+ * a silent build. Only booleans and the digest are written — the key itself
+ * never lands in a file on disk.
+ */
+function writeTelemetryStatus(): void {
+  const statusPath = path.resolve(__dirname, '../out/telemetry-status.json');
+  const status = {
+    telemetryKeyInjected: Boolean(telemetryKey),
+    telemetryKeyMalformed,
+    fingerprint: telemetryKeyFingerprint || null,
+  };
+
+  fs.mkdirSync(path.dirname(statusPath), { recursive: true });
+  fs.writeFileSync(statusPath, `${JSON.stringify(status, null, 2)}\n`);
+}
+
 const buildOptions: esbuild.BuildOptions = {
   entryPoints: ['./plugin/src/extension.ts'],
   outfile: 'out/extension.js',
@@ -19,6 +107,10 @@ const buildOptions: esbuild.BuildOptions = {
   external: ['vscode'],
   sourcemap: useSourcemap, // Only enabled with --sourcemap flag
   keepNames: isReadable,
+  define: {
+    // Inlined credential; empty string keeps command telemetry a no-op.
+    __TELEMETRY_KEY__: JSON.stringify(telemetryKey),
+  },
   plugins: [
     {
       // jsonc-parser's package "main" is its UMD build, which requires
@@ -208,6 +300,7 @@ function removeStaleSourceMap() {
               }
               else {
                 console.log('Build succeeded');
+                writeTelemetryStatus();
                 copyAndPrepareTemplates();
               }
             });
@@ -222,6 +315,7 @@ function removeStaleSourceMap() {
   else {
     await esbuild.build(buildOptions);
     removeStaleSourceMap();
+    writeTelemetryStatus();
     copyAndPrepareTemplates();
   }
 })();
