@@ -606,6 +606,12 @@
             "order": 339,
             "default": true,
             "description": "%config.ascendCToolkit.performanceTuning.onBoard.npuCompute.pmSampling.description%"
+          },
+          "ascendCToolkit.performanceTuning.onBoard.npuCompute.roofline": {
+            "type": "boolean",
+            "order": 340,
+            "default": true,
+            "description": "%config.ascendCToolkit.performanceTuning.onBoard.npuCompute.roofline.description%"
           }
         }
       },

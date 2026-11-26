@@ -388,7 +388,7 @@ describe('configMethods settings-native options endpoints', () => {
       .toBe(7);
   });
 
-  it('saveNpuComputeSections writes all 9 booleans (true/false), getNpuComputeSections reads them back', async () => {
+  it('saveNpuComputeSections writes all 10 booleans (true/false), getNpuComputeSections reads them back', async () => {
     await configMethods.saveNpuComputeSections([
       'Pipeline',
       'Memory',
@@ -414,7 +414,7 @@ describe('configMethods settings-native options endpoints', () => {
       ]);
   });
 
-  it('getNpuComputeSections returns all 9 sections when nothing is set (default true)', async () => {
+  it('getNpuComputeSections returns all 10 sections when nothing is set (default true)', async () => {
     expect(await configMethods.getNpuComputeSections())
       .toEqual([
         'PipeUtilization',
@@ -426,10 +426,11 @@ describe('configMethods settings-native options endpoints', () => {
         'ArithmeticUtilization',
         'ResourceConflictRatio',
         'PmSampling',
+        'Roofline',
       ]);
   });
 
-  it('saveNpuComputeSections([]) clears all 9 booleans', async () => {
+  it('saveNpuComputeSections([]) clears all 10 booleans', async () => {
     await ConfigService.writeOpDevtoolsDottedSettings({
       'performanceTuning.onBoard.npuCompute.pipeline': true,
       'performanceTuning.onBoard.npuCompute.memory': true,

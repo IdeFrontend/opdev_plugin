@@ -7,6 +7,7 @@
 - **仿真采集工具切换为 npusim** — Ascend950PR&950DT系列产品（ascend950）环境仿真采集默认改用 `npusim`：Ascend950PR&950DT系列产品 默认 `npusim`，用户可切回 `msprof`；数据采集配置弹窗、报告定位与打开流程同步适配。
 - **Ascend950PR&950DT系列产品 新性能工具适用范围拓宽** — `npu-compute` / `npusim` 标准自定义算子工程纳入 Ascend950PR&950DT系列产品 新工具支持范围。
 - **npu-compute 上板分析新增 PmSampling 检测项** — 数据采集配置弹窗与对应工作区设置同步新增 PmSampling。
+- **npu-compute 上板分析新增 Roofline 检测项** — 数据采集配置弹窗与对应工作区设置同步新增 Roofline。
 - **npu-check 新增 initcheck / racecheck 检测选项** — 异常检测在 npu-check 工具下支持初始化检测与竞争检测。
 - **异常检测结果支持直接打开日志文件（[#93](https://gitcode.com/opdevtools/plugin_release/issues/93)）** — 检测完成后可直接从结果打开对应日志文件。
 - **重新扫描标准自定义算子工程** — 重新加载窗口或重置工程配置后，插件重新读取磁盘上的算子目录，更新列表并移除已删除的算子。

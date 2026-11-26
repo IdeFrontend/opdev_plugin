@@ -84,6 +84,7 @@ export const DATA_COLLECTION_SECTIONS: readonly string[] = [
   'ArithmeticUtilization',
   'ResourceConflictRatio',
   'PmSampling',
+  'Roofline',
 ];
 
 /**
@@ -114,6 +115,7 @@ export const DATA_COLLECTION_SECTION_TO_CAMEL: Record<string, string> = {
   ArithmeticUtilization: 'arithmeticUtilization',
   ResourceConflictRatio: 'resourceConflictRatio',
   PmSampling: 'pmSampling',
+  Roofline: 'roofline',
 };
 
 /** Reverse of {@link DATA_COLLECTION_SECTION_TO_CAMEL} (camel suffix → section name). */
@@ -127,7 +129,7 @@ export const DATA_COLLECTION_CAMEL_TO_SECTION: Record<string, string> = Object.f
   ]));
 
 /**
- * Relative (dotted) workspace-setting keys for the 9 npu-compute section
+ * Relative (dotted) workspace-setting keys for the 10 npu-compute section
  * booleans (no flavor prefix; the controller prepends the setting namespace).
  * These are the single source of truth for on-board npu-compute section
  * selection — the dialog reads/writes them, and the command line is built from
@@ -135,7 +137,7 @@ export const DATA_COLLECTION_CAMEL_TO_SECTION: Record<string, string> = Object.f
  */
 export const NPU_COMPUTE_SECTION_DOTTED_KEYS: readonly string[] = DATA_COLLECTION_SECTIONS.map((section) => `performanceTuning.onBoard.npuCompute.${DATA_COLLECTION_SECTION_TO_CAMEL[section]}`);
 
-/** Per-section boolean selection (mirror of the 9 npu-compute setting keys). */
+/** Per-section boolean selection (mirror of the 10 npu-compute setting keys). */
 export interface NpuComputeSectionSelection {
   pipeUtilization?: boolean;
   pipeline?: boolean;
@@ -146,6 +148,7 @@ export interface NpuComputeSectionSelection {
   arithmeticUtilization?: boolean;
   resourceConflictRatio?: boolean;
   pmSampling?: boolean;
+  roofline?: boolean;
 }
 
 /**
@@ -176,7 +179,7 @@ export const DATA_COLLECTION_SETS: readonly string[] = [
  *
  * Matches the Metrics table Description column (set mode):
  *   Custom → 默认参数, basic → PipeUtilization;L2Cache;Memory,
- *   detailed → 暂不支持, full → PipeUtilization;L2Cache;Memory;MemoryL0;MemoryUB,
+ *   detailed → 暂不支持, full → all sections (';'-joined),
  *   hccl → 暂不支持, roofline → 暂不支持.
  *
  * Unsupported sections (see {@link DATA_COLLECTION_UNSUPPORTED_SECTIONS}) are
@@ -201,6 +204,7 @@ export const DATA_COLLECTION_SET_SECTIONS: Record<string, readonly string[]> = {
     'ArithmeticUtilization',
     'ResourceConflictRatio',
     'PmSampling',
+    'Roofline',
   ],
   hccl: [],
   roofline: [],
@@ -230,6 +234,7 @@ export const DATA_COLLECTION_SECTION_LABELS: Record<string, string> = {
   ArithmeticUtilization: '算力利用率',
   ResourceConflictRatio: '资源冲突率',
   PmSampling: 'PM采样',
+  Roofline: 'Roofline瓶颈分析',
 };
 
 /**
@@ -396,7 +401,7 @@ export function dataCollectionConfigSettingKey(collectionType: CollectionType): 
  * never from the saved blob.
  *
  * For on-board (`collectionType === 'onboard'`), the caller passes the sections
- * derived from the 9 per-section boolean settings (the single source of truth)
+ * derived from the 10 per-section boolean settings (the single source of truth)
  * via `sectionSelection`; these override any `saved.metrics.sections`. The
  * `common.commandLine` is never restored verbatim — it is regenerated from the
  * resolved sections so the preview always reflects the current booleans.
@@ -445,7 +450,7 @@ export function mergeSavedDataCollectionConfig(
     }
   }
 
-  // On-board: the 9 booleans are the single source of truth for sections.
+  // On-board: the 10 booleans are the single source of truth for sections.
   if (sectionSelection) {
     config.metrics.sections = [...sectionSelection];
     // kind=section so resolveSelectedSections uses these sections (not a preset
