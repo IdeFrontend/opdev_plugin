@@ -7,6 +7,7 @@ Release: the Ascend950PR&950DT series simulation collector switches to npusim; n
 - **The simulation collector switches to npusim** — Ascend950PR&950DT series (`ascend950`) environments now use `npusim` by default for simulation collection: `npusim` is the Ascend950PR&950DT series default, and users can switch back to `msprof`; the data-collection dialog, report location, and report-opening flow adapt accordingly.
 - **Scope of the new Ascend950PR&950DT series profiling tools broadened** — Standard-custom operator projects are now within the Ascend950PR&950DT series new profiling tools (`npu-compute` / `npusim`) support scope.
 - **PmSampling detection item for npu-compute on-board analysis** — The data-collection dialog and the corresponding workspace settings gain PmSampling.
+- **Roofline detection item for npu-compute on-board analysis** — The data-collection dialog and the corresponding workspace settings gain Roofline.
 - **npu-check gains initcheck / racecheck options** — Sanitizer runs with the npu-check tool support initialization and race detection.
 - **Open sanitizer log files directly from results ([#93](https://gitcode.com/opdevtools/plugin_release/issues/93))** — After a run, the matching log file can be opened directly from the results.
 - **Rescan standard-custom operators** — Reloading the window or resetting project configuration rescans operator directories and removes deleted operators from the list.
