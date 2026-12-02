@@ -37,6 +37,7 @@ import {
   handleThemeRequest,
   registerWebviewThemeBridge,
 } from '@plugin/core/view/webview-theme';
+import { pickSourceWorkspace } from '@plugin/helpers/read-source-workspace';
 import { resolveProfilingSourceFile } from '@plugin/helpers/resolve-profiling-source-file';
 import { SettingsLoader } from '@plugin/service/settings-loader';
 
@@ -257,6 +258,13 @@ export class ProfilingReportPanel {
           requestId?: unknown;
           fileName?: unknown;
           basename?: unknown;
+        });
+      }
+
+      if (command === 'pickSourceWorkspace') {
+        void this.handlePickSourceWorkspace(message as {
+          requestId?: unknown;
+          requests?: unknown;
         });
       }
     });
@@ -967,6 +975,50 @@ isSim：${isSim}
       command: 'resolveSourceFileResult',
       requestId,
       text,
+    });
+  }
+
+  /**
+   * Host side of profiling-report `pickSourceWorkspace`: open a folder dialog,
+   * read the requested basenames, and reply with `{ path, text }` files.
+   * Cancels and failures both reply `null`.
+   */
+  private async handlePickSourceWorkspace(message: {
+    requestId?: unknown;
+    requests?: unknown;
+  }): Promise<void> {
+    const requestId = typeof message.requestId === 'string' ? message.requestId : '';
+
+    if (!requestId || this.disposed) {
+      return;
+    }
+
+    let files: { path: string;
+      text: string }[] | null = null;
+
+    try {
+      const requests = Array.isArray(message.requests) ? message.requests.slice(0, 2000) : [];
+      const requested = requests
+        .filter((entry): entry is { basename: string } => !!entry
+          && typeof entry === 'object'
+          && typeof (entry as { basename?: unknown }).basename === 'string')
+        .map((entry) => entry.basename);
+      const pick = await pickSourceWorkspace(requested);
+
+      files = pick ? pick.files : null;
+    }
+    catch {
+      files = null;
+    }
+
+    if (this.disposed) {
+      return;
+    }
+
+    await this.panel.webview.postMessage({
+      command: 'pickSourceWorkspaceResult',
+      requestId,
+      files,
     });
   }
 }

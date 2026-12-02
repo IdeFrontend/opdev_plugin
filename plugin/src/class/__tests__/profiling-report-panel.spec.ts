@@ -14,6 +14,7 @@ const mockCreateWebviewPanel = jest.fn();
 const mockShowErrorMessage = jest.fn();
 const mockShowInformationMessage = jest.fn();
 const mockShowWarningMessage = jest.fn();
+const mockShowOpenDialog = jest.fn();
 const mockExecuteCommand = jest.fn();
 const mockGetExtension = jest.fn();
 
@@ -34,6 +35,7 @@ jest.mock('@plugin/helpers/resolve-profiling-source-file', () => ({ resolveProfi
 
 jest.mock('vscode', () => {
   const pathModule = jest.requireActual<typeof import('path')>('path');
+  const fsPromises = jest.requireActual<typeof import('node:fs/promises')>('node:fs/promises');
 
   return {
     env: { language: 'en' },
@@ -63,14 +65,33 @@ jest.mock('vscode', () => {
       showErrorMessage: mockShowErrorMessage,
       showInformationMessage: mockShowInformationMessage,
       showWarningMessage: mockShowWarningMessage,
+      showOpenDialog: mockShowOpenDialog,
     },
     commands: { executeCommand: mockExecuteCommand },
     extensions: { getExtension: mockGetExtension },
     workspace: {
       workspaceFolders: undefined,
       fs: {
-        stat: jest.fn(),
-        readFile: jest.fn(),
+        stat: async (uri: { fsPath: string }) => {
+          const stat = await fsPromises.stat(uri.fsPath);
+
+          return {
+            type: stat.isDirectory() ? 2 : 1,
+            size: stat.size,
+            ctime: 0,
+            mtime: 0,
+          };
+        },
+        readFile: async (uri: { fsPath: string }): Promise<Uint8Array> =>
+          new Uint8Array(await fsPromises.readFile(uri.fsPath)),
+        readDirectory: async (uri: { fsPath: string }): Promise<Array<[string, number]>> => {
+          const entries = await fsPromises.readdir(uri.fsPath, { withFileTypes: true });
+
+          return entries.map((entry) => [
+            entry.name,
+            entry.isDirectory() ? 2 : 1,
+          ]);
+        },
       },
       findFiles: jest.fn(async () => []),
     },
@@ -1407,6 +1428,41 @@ describe('ProfilingReportPanel', () => {
         command: 'resolveSourceFileResult',
         requestId: 'req-miss',
         text: null,
+      });
+    expect(mockShowErrorMessage).not.toHaveBeenCalled();
+  });
+
+  it('picks a source workspace folder and replies with the requested files', async () => {
+    fs.writeFileSync(path.join(root, 'gather_2d.asc'), 'kernel void gather_2d() {}');
+    mockShowOpenDialog.mockResolvedValueOnce([{ fsPath: root }]);
+
+    await ProfilingReportPanel.createOrShow(context, filePath);
+
+    const panel = panels[0]!;
+
+    emitReady(panel);
+    await Promise.resolve();
+    panel.webview.postMessage.mockClear();
+
+    emitMessage(panel, {
+      command: 'pickSourceWorkspace',
+      requestId: 'pick-1',
+      requests: [{ basename: 'gather_2d.asc' }],
+    });
+    await flushAsyncActions();
+
+    expect(mockShowOpenDialog)
+      .toHaveBeenCalledWith(expect.objectContaining({ canSelectFolders: true }));
+    expect(panel.webview.postMessage)
+      .toHaveBeenCalledWith({
+        command: 'pickSourceWorkspaceResult',
+        requestId: 'pick-1',
+        files: [
+          {
+            path: 'gather_2d.asc',
+            text: 'kernel void gather_2d() {}',
+          },
+        ],
       });
     expect(mockShowErrorMessage).not.toHaveBeenCalled();
   });
