@@ -6,7 +6,8 @@ import i18next, { t } from 'i18next';
 import { ProfilingReport } from '@huawei/profiling-report';
 import type {
   CannbotScope, CannbotSessionState, CannbotSessions,
-  ResolveSourceFile, ResolveSourceFileRequest,
+  PickSourceWorkspace, ResolveSourceFile, ResolveSourceFileRequest,
+  SourceWorkspacePick,
 } from '@huawei/profiling-report';
 
 import { vscode } from '@web/utils/vscode';
@@ -47,6 +48,10 @@ const cannbotSessions = ref<CannbotSessions>({});
 const pendingSourceResolves = new Map<string, (text: string | null)=> void>();
 let sourceResolveSeq = 0;
 
+/** In-flight host workspace picks keyed by requestId (see `pickSourceWorkspace`). */
+const pendingWorkspacePicks = new Map<string, (pick: SourceWorkspacePick | null)=> void>();
+let workspacePickSeq = 0;
+
 /** Settle + drop pending host FS reads (reload / dispose) so promises cannot leak. */
 function rejectPendingSourceResolves(): void {
   for (const settle of pendingSourceResolves.values()) {
@@ -54,6 +59,15 @@ function rejectPendingSourceResolves(): void {
   }
 
   pendingSourceResolves.clear();
+}
+
+/** Settle + drop pending host workspace picks (reload / dispose). */
+function rejectPendingWorkspacePicks(): void {
+  for (const settle of pendingWorkspacePicks.values()) {
+    settle(null);
+  }
+
+  pendingWorkspacePicks.clear();
 }
 
 function revokeSuduWorkerBlob(): void {
@@ -168,11 +182,23 @@ const handleMessage = (e: MessageEvent) => {
     return;
   }
 
+  if (message?.command === 'pickSourceWorkspaceResult' && typeof message.requestId === 'string') {
+    const settle = pendingWorkspacePicks.get(message.requestId);
+
+    if (settle) {
+      pendingWorkspacePicks.delete(message.requestId);
+      settle(Array.isArray(message.files) ? { files: message.files } : null);
+    }
+
+    return;
+  }
+
   if (message?.command === 'loadProfilingReportFailed' && typeof message.error === 'string') {
     suduWorkerGeneration += 1;
     revokeSuduWorkerBlob();
     suduWorkerUrl.value = undefined;
     rejectPendingSourceResolves();
+    rejectPendingWorkspacePicks();
     source.value = null;
     error.value = message.error;
     isLoading.value = false;
@@ -189,6 +215,7 @@ const handleMessage = (e: MessageEvent) => {
         error.value = null;
         // Drop in-flight resolves for the previous report before unmounting it.
         rejectPendingSourceResolves();
+        rejectPendingWorkspacePicks();
         // Hide the previous report until the worker URL is ready so
         // <ProfilingReport> never mounts with the library default `/sudu/worker.js`.
         source.value = null;
@@ -265,6 +292,30 @@ const resolveSourceFile: ResolveSourceFile = (request: ResolveSourceFileRequest)
 };
 
 /**
+ * Optional library hook: let the operator pick a source workspace so the host
+ * can read the requested basenames (source view / source diff).
+ */
+const pickSourceWorkspace: PickSourceWorkspace = (request: ResolveSourceFileRequest[]) => {
+  const requestId = `pick-source-workspace-${++workspacePickSeq}`;
+
+  return new Promise<SourceWorkspacePick | null>((resolve) => {
+    pendingWorkspacePicks.set(requestId, resolve);
+
+    try {
+      vscode.postMessage({
+        command: 'pickSourceWorkspace',
+        requestId,
+        requests: request.map(({ basename }) => ({ basename })),
+      });
+    }
+    catch {
+      pendingWorkspacePicks.delete(requestId);
+      resolve(null);
+    }
+  });
+};
+
+/**
  * Host environment the library sees: hints published in Problems → vscode routing,
  * otherwise the internal dock.
  */
@@ -289,6 +340,7 @@ onUnmounted(() => {
   window.removeEventListener('message', handleMessage);
   revokeSuduWorkerBlob();
   rejectPendingSourceResolves();
+  rejectPendingWorkspacePicks();
 });
 
 const onReady = () => {
@@ -365,6 +417,7 @@ const onOpenCannwork = () => {
       :cannbot-sessions="cannbotSessions"
       :sudu-worker-url="suduWorkerUrl"
       :resolve-source-file="resolveSourceFile"
+      :pick-source-workspace="pickSourceWorkspace"
       @ready="onReady"
       @error="onError"
       @cannbot-request="onCannbotRequest"
